@@ -4743,6 +4743,8 @@ public void llDetachFromAvatar()
 
             m_item.PermsGranter = UUID.Zero;
             m_item.PermsMask = 0;
+            m_item.SilentPermsMask = 0;
+            ReportPermissionGrant(UUID.Zero, 0);
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                     "run_time_permissions", new Object[] {
@@ -4758,6 +4760,9 @@ public void llDetachFromAvatar()
 
         int implicitPerms = 0;
 
+        // Only a region with game control on gives it without a dialog; elsewhere it is asked for like any other.
+        int gameControl = World.GameControlEnabled ? ScriptBaseClass.PERMISSION_GAME_CONTROL : 0;
+
         if (m_host.ParentGroup.IsAttachment && (UUID)agent == m_host.ParentGroup.AttachedAvatar)
         {
             // When attached, certain permissions are implicit if requested from owner
@@ -4766,7 +4771,8 @@ public void llDetachFromAvatar()
                     ScriptBaseClass.PERMISSION_CONTROL_CAMERA |
                     ScriptBaseClass.PERMISSION_TRACK_CAMERA |
                     ScriptBaseClass.PERMISSION_ATTACH |
-                    ScriptBaseClass.PERMISSION_OVERRIDE_ANIMATIONS;
+                    ScriptBaseClass.PERMISSION_OVERRIDE_ANIMATIONS |
+                    gameControl;
         }
         else
         {
@@ -4776,7 +4782,8 @@ public void llDetachFromAvatar()
                 implicitPerms = ScriptBaseClass.PERMISSION_TRIGGER_ANIMATION |
                     ScriptBaseClass.PERMISSION_CONTROL_CAMERA |
                     ScriptBaseClass.PERMISSION_TRACK_CAMERA |
-                    ScriptBaseClass.PERMISSION_TAKE_CONTROLS;
+                    ScriptBaseClass.PERMISSION_TAKE_CONTROLS |
+                    gameControl;
             }
             else
             {
@@ -4791,7 +4798,8 @@ public void llDetachFromAvatar()
 
         if ((perm & (~implicitPerms)) == 0) // Requested only implicit perms
         {
-            if (!SetOwnPermissions(agentID, perm))
+            // A game-control grant given without a dialog is noted as such: standing up or detaching ends it.
+            if (!SetOwnPermissions(agentID, perm, perm & ScriptBaseClass.PERMISSION_GAME_CONTROL))
                 return;   // the script was removed meanwhile
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
@@ -4839,6 +4847,7 @@ public void llDetachFromAvatar()
                 presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
                 m_waitingForScriptAnswer=true;
             }
+            m_requestedPerms = perm;
 
             presence.ControllingClient.SendScriptQuestion(
                 m_host.UUID, m_host.ParentGroup.RootPart.Name, ownerName, m_item.ItemID, perm, UUID.Zero);
@@ -4852,6 +4861,15 @@ public void llDetachFromAvatar()
             new EventParams("run_time_permissions", new Object[] { new LSL_Integer(0) }, Array.Empty<DetectParams>()));
     }
 
+    // The permissions of the last request that is waiting for the viewer's answer.
+    private int m_requestedPerms;
+
+    /// <summary>Tells the region's modules which avatar now holds which permissions of this script.</summary>
+    private void ReportPermissionGrant(UUID granter, int mask)
+    {
+        World.EventManager.TriggerScriptPermissionsGranted(m_host.UUID, m_item.ItemID, granter, mask);
+    }
+
     /// <summary>
     /// Set this script's grant on its item in the prim's inventory, under the inventory's write lock, and say whether
     /// the item is still there. It is gone when the script was removed meanwhile, for instance before the answer to its
@@ -4859,8 +4877,11 @@ public void llDetachFromAvatar()
     /// and the next lock it takes on this inventory logs "already holds the write lock".
     /// </summary>
     /// <param name="granter">The agent granting, or null to keep the item's granter.</param>
-    private bool SetOwnPermissions(UUID? granter, int mask)
+    /// <param name="silentMask">The bits of <paramref name="mask"/> given without a dialog that end with the seat
+    /// or the attachment (<see cref="TaskInventoryItem.SilentPermsMask"/>).</param>
+    private bool SetOwnPermissions(UUID? granter, int mask, int silentMask = 0)
     {
+        UUID grantedBy;
         TaskInventoryDictionary inventory = m_host.TaskInventory;
         inventory.LockItemsForWrite(true);
         try
@@ -4870,12 +4891,17 @@ public void llDetachFromAvatar()
             if (granter.HasValue)
                 item.PermsGranter = granter.Value;
             item.PermsMask = mask;
-            return true;
+            item.SilentPermsMask = silentMask;
+            grantedBy = item.PermsGranter;
         }
         finally
         {
             inventory.LockItemsForWrite(false);
         }
+
+        // after the lock: the modules told of it may read this inventory
+        ReportPermissionGrant(grantedBy, mask);
+        return true;
     }
 
     void handleScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
@@ -4885,6 +4911,10 @@ public void llDetachFromAvatar()
 
         client.OnScriptAnswer -= handleScriptAnswer;
         m_waitingForScriptAnswer = false;
+
+        // The viewer's answer cannot add game control to a request that did not ask for it.
+        if ((m_requestedPerms & ScriptBaseClass.PERMISSION_GAME_CONTROL) == 0)
+            answer &= ~ScriptBaseClass.PERMISSION_GAME_CONTROL;
 
         if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
             llReleaseControls();
@@ -4902,6 +4932,40 @@ public void llDetachFromAvatar()
     {
         bool is_experience = CheckExperiencePermissions();
         return m_item.PermsGranter.ToString();
+    }
+
+    // llGetGameControlMode, llGetGameControlModeButtons and llGetGameControlModeAxes answer from the state that came
+    // with the game_control event the script is running, and only for the avatar that sent it (the avatar that
+    // granted the script PERMISSION_GAME_CONTROL). Outside such an event, or for any other key, the answers are the
+    // ones the Second Life wiki gives for no data: -1, 0 and an empty list.
+    private GameControlSnapshot GameControlStateFor(LSL_Key id)
+    {
+        if (!UUID.TryParse(id, out UUID agentId) || agentId.IsZero() || m_item.PermsGranter != agentId)
+            return null;
+        return m_ScriptEngine.GetEventData(m_item.ItemID) as GameControlSnapshot;
+    }
+
+    public LSL_Integer llGetGameControlMode(LSL_Key id)
+    {
+        return GameControlStateFor(id)?.Mode ?? GameControlSnapshot.ModeUnknown;
+    }
+
+    public LSL_Integer llGetGameControlModeButtons(LSL_Key id)
+    {
+        GameControlSnapshot state = GameControlStateFor(id);
+        return state is null ? 0 : (int)state.SemanticButtons;
+    }
+
+    public LSL_List llGetGameControlModeAxes(LSL_Key id)
+    {
+        GameControlSnapshot state = GameControlStateFor(id);
+        if (state is null || state.SemanticAxes.Length == 0)
+            return new LSL_List();
+
+        object[] axes = new object[state.SemanticAxes.Length];
+        for (int i = 0; i < axes.Length; i++)
+            axes[i] = new LSL_Float(state.SemanticAxes[i]);
+        return new LSL_List(axes);
     }
 
     public LSL_Integer llGetPermissions()
