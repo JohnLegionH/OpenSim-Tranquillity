@@ -25,7 +25,7 @@ namespace SLua.ScriptEngine
         /// <summary>The asset the item had when the request was made; used to fetch the text when <see cref="Source"/> is empty.</summary>
         public UUID AssetID;
 
-        /// <summary>The compile target the viewer's editor saved the script with; it decides the language.</summary>
+        /// <summary>The compile target a viewer's editor saved the script with; it decides the language (<see cref="ScriptCompiler.Compile(string, ScriptCompileTarget)"/>).</summary>
         public ScriptCompileTarget Target;
 
         /// <summary>The script text from the rez event; empty when the loader must fetch it.</summary>

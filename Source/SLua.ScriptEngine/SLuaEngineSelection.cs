@@ -35,8 +35,9 @@ namespace SLua.ScriptEngine
         }
 
         /// <summary>
-        /// A script saved with the viewer's "Lua" or "LSL on Lua" choice is this engine's, whatever its first line says.
-        /// Like <see cref="ClaimsScript"/>, an engine that is not running, or has switched itself off, accepts nothing.
+        /// A script saved with the viewer's "Lua" or "LSL on Lua" choice is this engine's, whatever its first line says:
+        /// the region gives it here ahead of the first line, and it is compiled as the language the target names. Like
+        /// <see cref="ClaimsScript"/>, an engine that is not running, or has switched itself off, accepts nothing.
         /// </summary>
         public bool AcceptsCompileTarget(ScriptCompileTarget target)
             => m_enabled && !m_disabled && target != ScriptCompileTarget.Unspecified;

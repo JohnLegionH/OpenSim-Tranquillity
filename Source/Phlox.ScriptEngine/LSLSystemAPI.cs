@@ -1628,7 +1628,10 @@ namespace Phlox.ScriptEngine
 			string name = m_host.Name;
 			UUID id = m_host.UUID;
 			Vector3 pos = m_host.AbsolutePosition;
-			m_ScriptEngine?.SendToWorldComm(w => w.DeliverMessage(type, channel, name, id, msg, pos));
+			// Already spoken as scene chat, which every engine's listens hear: the copy IWorldComm raises is marked so that no
+			// engine delivers it again, whichever engine hosts this script (WorldCommSpokenChat). llRegionSayTo is not scene
+			// chat and is not marked: another engine's listens hear it only through IWorldComm.
+			WorldCommSpokenChat.Offer(() => m_ScriptEngine?.SendToWorldComm(w => w.DeliverMessage(type, channel, name, id, msg, pos)));
 		}
 
 		/// <summary>

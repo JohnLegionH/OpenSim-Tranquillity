@@ -519,15 +519,17 @@ namespace SLua.ScriptEngine
 
         /// <summary>
         /// Every engine receives every rez with the engine name the region selected. The first-line header still takes
-        /// priority, so a script is ours exactly when <see cref="EngineHeader.Owner"/> gives it to this engine.
+        /// priority, so a script is ours exactly when <see cref="EngineHeader.Owner"/> gives it to this engine, unless the
+        /// item carries a choice: a script saved with a viewer's Luau target or with an engine
+        /// (<see cref="ScriptCompileTargets.CarriesChoice"/>) belongs to the engine the region chose for it, whatever its
+        /// first line says, because the region puts that choice ahead of the first line (Scene.ResolveScriptEngine).
+        /// Phlox decides the same way (PhloxEngine.OnRezScript), so after a change of engine only the chosen engine runs it.
         /// </summary>
         private void OnRezScript(uint localID, UUID itemID, string script, int startParam, bool postOnRez, string engine, int stateSource)
         {
-            // A script saved with a viewer's Luau target belongs to the engine the region chose for it, whatever its first
-            // line says: the region put the target ahead of the first line, and this test must not undo that.
             TaskInventoryItem rezItem = m_scene?.GetSceneObjectPart(localID)?.Inventory?.GetInventoryItem(itemID);
-            ScriptCompileTarget target = rezItem is null ? ScriptCompileTarget.Unspecified : ScriptCompileTargets.FromFlags(rezItem.Flags);
-            string owner = target != ScriptCompileTarget.Unspecified ? engine : EngineHeader.Owner(script, engine, LoadedEngineNames());
+            bool chosenByRegion = rezItem is not null && ScriptCompileTargets.CarriesChoice(rezItem.Flags);
+            string owner = chosenByRegion ? engine : EngineHeader.Owner(script, engine, LoadedEngineNames());
             if (owner != ScriptEngineName)
             {
                 Disown(itemID);
@@ -537,6 +539,7 @@ namespace SLua.ScriptEngine
             if (m_disabled)
                 return;
 
+            m_store?.Loading(itemID); // saves of the item count again (a change of engine stopped them: DiscardSavedScriptState)
             lock (m_tracked) m_tracked[itemID] = localID;
             lock (m_starts) m_starts[itemID] = new StartInfo { StartParam = startParam, PostOnRez = postOnRez, StateSource = stateSource };
 
@@ -546,7 +549,7 @@ namespace SLua.ScriptEngine
                 LocalID = localID,
                 ItemID = itemID,
                 AssetID = part?.Inventory?.GetInventoryItem(itemID)?.AssetID ?? UUID.Zero,
-                Target = target,
+                Target = rezItem is null ? ScriptCompileTarget.Unspecified : ScriptCompileTargets.FromFlags(rezItem.Flags),
                 Source = script,
             });
         }
@@ -1514,6 +1517,19 @@ namespace SLua.ScriptEngine
         // ---- the module's interface ----
 
         public bool HasSavedScriptState(UUID itemID, UUID assetID) => HasCarried(itemID, assetID) || m_store.HasSavedState(itemID, assetID);
+
+        /// <summary>
+        /// The region changed the item's engine (Scene.SetScriptEngine), after asking this engine to let the script go: the
+        /// state saved here for it goes (the row, and any state an object carried in for it), so the script starts fresh
+        /// wherever it runs next and an old copy cannot come back, also when it later returns to this engine. Phlox drops
+        /// its own the same way (PhloxEngine.DiscardSavedScriptState). The store reports no state for the item from now on,
+        /// while the removal is still being written, and drops any save of it until this engine takes the item again.
+        /// </summary>
+        public void DiscardSavedScriptState(UUID itemID)
+        {
+            ForgetCarried(itemID);
+            m_store?.Discard(itemID);
+        }
 
         /// <summary>The version of the carried-state envelope this build writes and reads.</summary>
         internal const string CarriedStateVersion = "1";

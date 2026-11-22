@@ -8,11 +8,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using OpenSim.Framework;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using SLua.ScriptEngine.Bindings;
+using OpenSim.Framework;
 
 namespace SLua.ScriptEngine
 {
@@ -74,9 +74,9 @@ namespace SLua.ScriptEngine
         public CompileResult Compile(string source) => Compile(source, ScriptCompileTarget.Unspecified);
 
         /// <summary>
-        /// As above, but a compile target the viewer's editor saved the script with decides the language: Lua for
+        /// As above, but a compile target the viewer's editor saved the script with decides the language: SLua for
         /// <see cref="ScriptCompileTarget.Luau"/>, LSL for <see cref="ScriptCompileTarget.LslOnLuau"/>, whatever the first
-        /// line says. A first line that names another engine ("//Name:") is blanked for Lua, as this engine's own is.
+        /// line says. For SLua a first line that names an engine ("//Name:") is blanked, as this engine's own header is.
         /// </summary>
         public CompileResult Compile(string source, ScriptCompileTarget target)
         {
