@@ -168,13 +168,14 @@ public class ServerSideBakingModule : ISharedRegionModule, IServerSideBaker
             scene.Name, enabled ? "ON" : "off", source);
 
         // A Hypergrid visitor is not baked here (IServerSideBakingRegion.BakesFor): the account service, not the
-        // user-management cache a foreign grid can write names into, says who is local. An NPC has no account and is
-        // baked under its own id, so it counts as local. With no account service to ask, every agent counts as local (see
-        // ServerSideBakingRegion, hasLocalAccount).
+        // user-management cache a foreign grid can write names into, says who is local: an account it holds counts
+        // only when it is local to this grid (UserAccount.LocalToGrid). An NPC has no account and is baked under its own
+        // id, so it counts as local. With no account service to ask, every agent counts as local, as before visitors
+        // were told apart (see ServerSideBakingRegion, hasLocalAccount).
         var region = new ServerSideBakingRegion(enabled, new CofHandshake(), agentId =>
             scene.GetScenePresence(agentId) is { IsNPC: true }
             || scene.UserAccountService is not { } accounts
-            || accounts.GetUserAccount(scene.RegionInfo.ScopeID, agentId) is not null);
+            || accounts.GetUserAccount(scene.RegionInfo.ScopeID, agentId) is { LocalToGrid: true });
         lock (m_scenes)
         {
             m_scenes.Add(scene);
