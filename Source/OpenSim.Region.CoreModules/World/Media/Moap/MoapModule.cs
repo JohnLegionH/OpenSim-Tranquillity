@@ -375,67 +375,40 @@ public class MoapModule : INonSharedRegionModule, IMoapModule
             return false;
         }
 
-        List<MediaEntry> media = part.Shape.Media;
+        // An entry is stored only for a face that passes the permission check for the sender, in a list with a slot
+        // for every face. A refused entry is not stored. The request is still answered as handled.
+        PrimitiveBaseShape.MediaList media = part.Shape.Media
+            ?? new PrimitiveBaseShape.MediaList(new MediaEntry[part.GetNumberOfSides()]);
+        bool permitted = false;
 
-        if (null == media)
+        lock (media)
         {
-//                m_log.LogDebug("[MOAP]: Setting all new media list for {0}", part.Name);
-            part.Shape.Media = new PrimitiveBaseShape.MediaList(omu.FaceMedia);
-
-            for (int i = 0; i < omu.FaceMedia.Length; i++)
+            for (int i = 0; i < media.Count && i < omu.FaceMedia.Length; i++)
             {
-                if (omu.FaceMedia[i] != null)
-                {
-                    // FIXME: Race condition here since some other texture entry manipulator may overwrite/get
-                    // overwritten.  Unfortunately, PrimitiveBaseShape does not allow us to change texture entry
-                    // directly.
-                    SetPartMediaFlags(part, i, true);
-//                        m_log.LogDebug(
-//                            "[MOAP]: Media flags for face {0} is {1}",
-//                            i, part.Shape.Textures.FaceTextures[i].MediaFlags);
-                }
-            }
-        }
-        else
-        {
-//                m_log.LogDebug("[MOAP]: Setting existing media list for {0}", part.Name);
+                if (!m_scene.Permissions.CanControlPrimMedia(agentId, part.UUID, i))
+                    continue;
 
-            // We need to go through the media textures one at a time to make sure that we have permission
-            // to change them
+                permitted = true;
+                media[i] = omu.FaceMedia[i];
 
-            // FIXME: Race condition here since some other texture entry manipulator may overwrite/get
-            // overwritten.  Unfortunately, PrimitiveBaseShape does not allow us to change texture entry
-            // directly.
-            Primitive.TextureEntry te = part.Shape.Textures;
+                // When a face is cleared this is done by setting the MediaFlags in the TextureEntry via a normal
+                // texture update, so we don't need to worry about clearing MediaFlags here.
+                if (null == media[i])
+                    continue;
 
-            lock (media)
-            {
-                for (int i = 0; i < media.Count; i++)
-                {
-                    if (m_scene.Permissions.CanControlPrimMedia(agentId, part.UUID, i))
-                    {
-                        media[i] = omu.FaceMedia[i];
-
-                        // When a face is cleared this is done by setting the MediaFlags in the TextureEntry via a normal
-                        // texture update, so we don't need to worry about clearing MediaFlags here.
-                        if (null == media[i])
-                            continue;
-
-                        SetPartMediaFlags(part, i, true);
-
-//                        m_log.LogDebug(
-//                            "[MOAP]: Media flags for face {0} is {1}",
-//                            i, face.MediaFlags);
+                // FIXME: Race condition here since some other texture entry manipulator may overwrite/get
+                // overwritten.  Unfortunately, PrimitiveBaseShape does not allow us to change texture entry
+                // directly.
+                SetPartMediaFlags(part, i, true);
 //                        m_log.LogDebug("[MOAP]: Set media entry for face {0} on {1}", i, part.Name);
-                    }
-                }
             }
-
-            part.Shape.Textures = te;
-
-//                for (int i2 = 0; i2 < part.Shape.Textures.FaceTextures.Length; i2++)
-//                    m_log.LogDebug("[MOAP]: FaceTexture[{0}] is {1}", i2, part.Shape.Textures.FaceTextures[i2]);
         }
+
+        // With no face permitted the prim is unchanged: no new media version and no script event.
+        if (!permitted)
+            return true;
+
+        part.Shape.Media = media;
 
         UpdateMediaUrl(part, agentId);
 
@@ -602,29 +575,55 @@ public class MoapModule : INonSharedRegionModule, IMoapModule
 
 //                m_log.LogDebug("[MOAP]: Checking whitelist URL pattern {0}", origWlUrl);
 
+            // An entry that was empty or only a wildcard names no host, and allows everything
+            if (wlUrl.Length == 0 || wlUrl == "*")
+                return true;
+
             // Handle a line starting wildcard slightly differently since this can only match the domain, not the path
-            if (wlUrl.StartsWith("*"))
-            {
-                wlUrl = wlUrl.Substring(1);
+            bool matches = wlUrl.StartsWith("*")
+                ? IsHostOrSubdomain(url.Host, wlUrl.Substring(1))
+                : MatchesHostAndPath(url, wlUrl);
 
-                if (url.Host.Contains(wlUrl))
-                {
-//                        m_log.LogDebug("[MOAP]: Whitelist URL {0} matches {1}", origWlUrl, rawUrl);
-                    return true;
-                }
-            }
-            else
+            if (matches)
             {
-                string urlToMatch = url.Authority + url.AbsolutePath;
-
-                if (urlToMatch.StartsWith(wlUrl))
-                {
-//                        m_log.LogDebug("[MOAP]: Whitelist URL {0} matches {1}", origWlUrl, rawUrl);
-                    return true;
-                }
+//                    m_log.LogDebug("[MOAP]: Whitelist URL {0} matches {1}", origWlUrl, rawUrl);
+                return true;
             }
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// True if the host is the named domain or lies under it. A match always starts at the beginning of the host
+    /// or at a dot. A name given with its leading dot matches only hosts under it.
+    /// </summary>
+    private static bool IsHostOrSubdomain(string host, string name)
+    {
+        if (name.StartsWith("."))
+            return host.EndsWith(name, StringComparison.OrdinalIgnoreCase);
+
+        return host.Equals(name, StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith("." + name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Match an entry with no leading wildcard. Its host must be the whole host of the URL; whatever follows it
+    /// (port, path) must be the start of what follows the host in the URL.
+    /// </summary>
+    private static bool MatchesHostAndPath(Uri url, string entry)
+    {
+        // The colons of a bracketed IPv6 address are part of the host
+        int hostLength = entry.StartsWith("[")
+            ? entry.IndexOf(']') + 1
+            : entry.IndexOfAny(new[] { ':', '/' });
+        if (hostLength < 0)
+            hostLength = entry.Length;
+
+        if (!url.Host.Equals(entry.Substring(0, hostLength), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string afterHost = url.Authority.Substring(url.Host.Length) + url.AbsolutePath;
+        return afterHost.StartsWith(entry.Substring(hostLength), StringComparison.Ordinal);
     }
 }

@@ -2572,6 +2572,8 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
 //                "[PERMISSONS]: Performing CanControlPrimMedia check with agentID {0}, primID {1}, face {2}",
 //                agentID, primID, face);
 
+        if (m_bypassPermissions) return m_bypassPermissionsValue;
+
         if (MoapModule is null)
             return false;
 
@@ -2579,21 +2581,13 @@ public class DefaultPermissionsModule : INonSharedRegionModule, IPermissionsModu
         if (part is null)
             return false;
 
-        MediaEntry me = MoapModule.GetMediaEntry(part, face);
-
-        // If there is no existing media entry then it can be controlled (in this context, created).
-        if (me is null)
-            return true;
-
-//            m_log.LogDebug(
-//                "[PERMISSIONS]: Checking CanControlPrimMedia for {0} on {1} face {2} with control permissions {3}",
-//                agentID, primID, face, me.ControlPermissions);
-
+        // Setting or changing the media of a face is an edit of the prim and needs the right to edit it.
         SceneObjectGroup sog = part.ParentGroup;
         if (sog is null)
             return false;
 
-        uint perms = GetObjectPermissions(agentID, sog, false);
+        // A lock applies as it does to any other edit of the object, to its owner too, who can unlock it first.
+        uint perms = GetObjectPermissions(agentID, sog, true);
         if((perms & (uint)PermissionMask.Modify) == 0)
             return false;
         return true;
