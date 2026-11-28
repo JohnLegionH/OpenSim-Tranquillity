@@ -1058,6 +1058,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
     public unsafe void MoveAgentIntoRegion(RegionInfo regInfo, Vector3 pos, Vector3 look)
     {
+        OpenSim.Framework.XtLog.Mark("P15-amc-content", m_scene.Name, m_agentId, $"pos={pos} look={look}");
+
         // reset agent update args
         m_thisAgentUpdateArgs.CameraAtAxis.X = float.MinValue;
         m_thisAgentUpdateArgs.lastUpdateTS = 0;
@@ -8847,6 +8849,11 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         AgentUpdatePacket.AgentDataBlock x = agentUpdate.AgentData;
 
         uint seq = packet.Header.Sequence;
+
+        // TEMPORARY measurement aid: where the viewer says its camera is, in every update, the ignored ones too
+        if (OpenSim.Framework.XtLog.Enabled)
+            OpenSim.Framework.XtLog.Mark("P18-au-rx", c.Scene.Name, c.AgentId,
+                $"child={c.SceneAgent?.IsChildAgent} transit={c.SceneAgent?.IsInTransit} seq={seq} flags={x.ControlFlags} cam={x.CameraCenter} at={x.CameraAtAxis}");
 
         c.TotalAgentUpdates++;
         // dont let ignored updates pollute this throttles
