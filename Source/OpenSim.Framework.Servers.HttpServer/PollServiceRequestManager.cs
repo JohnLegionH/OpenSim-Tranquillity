@@ -38,9 +38,10 @@ public class PollServiceRequestManager
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    // Requests with nothing to send yet. They are checked again at the next periodic recheck, or at once when
-    // their event source signals.
-    private readonly List<PollServiceHttpRequest> m_parked = new();
+    // Requests with nothing to send yet, by their event source's signal. They are checked again at the next
+    // periodic recheck, or at once when that source signals. Keyed so that a signal costs the same however many
+    // other requests are waiting.
+    private readonly Dictionary<PollServiceSignal, List<PollServiceHttpRequest>> m_parked = new();
     private readonly object m_parkedLock = new();
     private readonly int m_WorkerThreadCount = 0;
     private ObjectJobEngine m_workerPool;
@@ -76,8 +77,17 @@ public class PollServiceRequestManager
         lock (m_parkedLock)
         {
             if (m_running)
-                m_parked.Add(req);
+                Park(req);
         }
+    }
+
+    // The caller holds m_parkedLock.
+    private void Park(PollServiceHttpRequest req)
+    {
+        PollServiceSignal signal = req.PollServiceArgs.EventSignal;
+        if (!m_parked.TryGetValue(signal, out List<PollServiceHttpRequest> requests))
+            m_parked.Add(signal, requests = new List<PollServiceHttpRequest>(1));
+        requests.Add(req);
     }
 
     // As ReQueueEvent, for a request that was found to have no events. A signal that arrived after
@@ -90,7 +100,7 @@ public class PollServiceRequestManager
                 return;
 
             if (req.PollServiceArgs.EventSignal.Count == signalsBeforeCheck)
-                m_parked.Add(req);
+                Park(req);
             else
                 m_workerPool.Enqueue(req);
         }
@@ -100,20 +110,11 @@ public class PollServiceRequestManager
     {
         lock (m_parkedLock)
         {
-            if (!m_running)
+            if (!m_running || !m_parked.Remove(signal, out List<PollServiceHttpRequest> requests))
                 return;
 
-            for (int i = 0; i < m_parked.Count; )
-            {
-                PollServiceHttpRequest req = m_parked[i];
-                if (req.PollServiceArgs.EventSignal == signal)
-                {
-                    m_parked.RemoveAt(i);
-                    m_workerPool.Enqueue(req);
-                }
-                else
-                    i++;
-            }
+            foreach (PollServiceHttpRequest req in requests)
+                m_workerPool.Enqueue(req);
         }
     }
 
@@ -137,8 +138,11 @@ public class PollServiceRequestManager
                 if (!m_running)
                     break;
 
-                foreach (PollServiceHttpRequest preq in m_parked)
-                    m_workerPool.Enqueue(preq);
+                foreach (List<PollServiceHttpRequest> requests in m_parked.Values)
+                {
+                    foreach (PollServiceHttpRequest preq in requests)
+                        m_workerPool.Enqueue(preq);
+                }
                 m_parked.Clear();
             }
         }
@@ -158,7 +162,7 @@ public class PollServiceRequestManager
             PollServiceHttpRequest[] parked;
             lock (m_parkedLock)
             {
-                parked = m_parked.ToArray();
+                parked = m_parked.Values.SelectMany(requests => requests).ToArray();
                 m_parked.Clear();
             }
             foreach (PollServiceHttpRequest req in parked)

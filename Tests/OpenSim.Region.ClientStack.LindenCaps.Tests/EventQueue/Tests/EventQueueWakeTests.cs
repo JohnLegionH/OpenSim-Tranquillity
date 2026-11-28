@@ -261,6 +261,202 @@ namespace OpenSim.Region.ClientStack.Linden.Tests
                 $"median {Median(waits):0.0} ms; all: {string.Join(", ", waits.Select(w => w.ToString("0")))}");
         }
 
+        private static async Task<double> MicrosecondsPerSignal(PollServiceEventArgs args)
+        {
+            const int batches = 21, perBatch = 2000;
+            List<double> perSignal = new();
+            for (int batch = 0; batch < batches; batch++)
+            {
+                Stopwatch watch = Stopwatch.StartNew();
+                for (int i = 0; i < perBatch; i++)
+                    args.Signal();
+                perSignal.Add(watch.Elapsed.TotalMilliseconds * 1000 / perBatch);
+                // Spread over several periodic passes, so that one burst of other work cannot decide the median.
+                await Task.Delay(15, TestContext.Current.CancellationToken);
+            }
+            return Median(perSignal);
+        }
+
+        private Task<HttpResponseMessage> Poll(HttpClient client, string path)
+        {
+            return client.PostAsync($"http://127.0.0.1:{m_port}{path}",
+                new StringContent("<llsd><map/></llsd>", Encoding.UTF8, "application/llsd+xml"),
+                TestContext.Current.CancellationToken);
+        }
+
+        [Fact]
+        public async Task Signal_WithManyPollsWaitingOnOtherSignals_TouchesOnlyItsOwn()
+        {
+            const int others = 1000;
+            using HttpClient client = new() { Timeout = TimeSpan.FromMinutes(2) };
+            Source own = new("/wake-own", 60000);
+            m_server.AddPollServiceHTTPHandler(own.Args);
+
+            // The cost of a signal that finds nothing of its own waiting, first with no other poll waiting. The
+            // first poll makes the poll service known to the signal.
+            own.Ready = true;
+            using (HttpResponseMessage first = await Poll(client, "/wake-own"))
+                Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            own.Ready = false;
+            await MicrosecondsPerSignal(own.Args);
+            double alone = await MicrosecondsPerSignal(own.Args);
+
+            List<Source> sources = new();
+            List<Task<HttpResponseMessage>> waiting = new();
+            for (int i = 0; i < others; i++)
+            {
+                Source other = new($"/wake-other-{i}", 60000);
+                m_server.AddPollServiceHTTPHandler(other.Args);
+                sources.Add(other);
+                waiting.Add(Poll(client, $"/wake-other-{i}"));
+                // In groups, so the listener's backlog is not overrun.
+                if (i % 50 == 49)
+                    await WaitFor(() => sources.All(s => Volatile.Read(ref s.Checks) > 0));
+            }
+            await WaitFor(() => sources.All(s => Volatile.Read(ref s.Checks) > 1));
+
+            double crowded = await MicrosecondsPerSignal(own.Args);
+
+            List<double> waits = new();
+            for (int round = 0; round < Rounds; round++)
+            {
+                own.Ready = false;
+                int checks = Volatile.Read(ref own.Checks);
+                Task<HttpResponseMessage> poll = Poll(client, "/wake-own");
+                await WaitFor(() => Volatile.Read(ref own.Checks) > checks);
+                await Task.Delay(30 + (round * 37 % 101), TestContext.Current.CancellationToken);
+                Assert.False(poll.IsCompleted);
+
+                Stopwatch watch = Stopwatch.StartNew();
+                own.Ready = true;
+                own.Args.Signal();
+                using HttpResponseMessage response = await poll;
+                waits.Add(watch.Elapsed.TotalMilliseconds);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+            own.Ready = false;
+
+            // The others are still waiting, and each is still rechecked once by each periodic pass, while another
+            // source keeps signalling. A fixed window: it shows that extra checks do not happen.
+            Assert.DoesNotContain(waiting, t => t.IsCompleted);
+            int[] before = sources.Select(s => Volatile.Read(ref s.Checks)).ToArray();
+            Stopwatch window = Stopwatch.StartNew();
+            for (int i = 0; i < 100; i++)
+            {
+                own.Args.Signal();
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+            int[] during = sources.Select((s, i) => Volatile.Read(ref s.Checks) - before[i]).ToArray();
+            int mostAllowed = (int)(window.Elapsed.TotalMilliseconds / 100) + 2;
+
+            string measured = $"per signal: {alone:0.000} us with no other poll waiting, {crowded:0.000} us with " +
+                $"{others}; own poll answered in a median {Median(waits):0.00} ms; others checked {during.Min()} to " +
+                $"{during.Max()} times in {window.Elapsed.TotalMilliseconds:0} ms";
+            TestContext.Current.TestOutputHelper.WriteLine(measured);
+
+            Assert.InRange(during.Min(), 1, mostAllowed);
+            Assert.InRange(during.Max(), 1, mostAllowed);
+            Assert.True(Median(waits) < 10,
+                $"median {Median(waits):0.0} ms; all: {string.Join(", ", waits.Select(w => w.ToString("0.0")))}");
+            // Looking through 1000 waiting requests costs microseconds; the bound allows for timer noise.
+            Assert.True(crowded < Math.Max(5 * alone, 0.75), measured);
+
+            foreach (Source other in sources)
+                other.Ready = true;
+            foreach (HttpResponseMessage response in await Task.WhenAll(waiting))
+                response.Dispose();
+        }
+
+        /// <summary>
+        /// An event added while the previous answer is still being sent finds no poll waiting. It goes out in the
+        /// answer to the next poll, which is checked as soon as the server takes it up, after that send has ended.
+        /// </summary>
+        [Fact]
+        public async Task EventAdded_WhileThePreviousResponseIsBeingSent_GoesOutWithTheNextPoll()
+        {
+            // Larger than the socket buffers, so the send cannot finish while the client is not reading.
+            const int largeBody = 32 * 1024 * 1024;
+            const string request = "POST /wake-sending HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+                "Content-Type: application/llsd+xml\r\nContent-Length: 19\r\n\r\n<llsd><map/></llsd>";
+            CancellationToken token = TestContext.Current.CancellationToken;
+            int answers = 0;
+            int checks = 0;
+            int ready = 0;
+            PollServiceEventArgs args = new(null, "/wake-sending",
+                (_, _) =>
+                {
+                    Interlocked.Increment(ref checks);
+                    return Volatile.Read(ref ready) != 0;
+                },
+                (_, _) =>
+                {
+                    Volatile.Write(ref ready, 0);
+                    return new Hashtable
+                    {
+                        ["int_response_code"] = 200, ["content_type"] = "text/plain",
+                        ["str_response_string"] = Interlocked.Increment(ref answers) % 2 == 1
+                            ? new string('a', largeBody) : "second",
+                    };
+                },
+                (_, _) => new Hashtable { ["int_response_code"] = 502 },
+                null, UUID.Random(), 30000);
+            m_server.AddPollServiceHTTPHandler(args);
+            List<double> waits = new();
+
+            for (int round = 0; round < 5; round++)
+            {
+                using TcpClient tcp = new() { ReceiveBufferSize = 8192 };
+                await tcp.ConnectAsync(IPAddress.Loopback, (int)m_port, token);
+                NetworkStream stream = tcp.GetStream();
+
+                Volatile.Write(ref ready, 1);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(request), token);
+                byte[] buffer = new byte[65536];
+                int received = await stream.ReadAsync(buffer, token);
+                Assert.True(received > 0);
+
+                // The answer has started and the client has stopped reading. Add the next event now, and send the
+                // next poll on the same connection.
+                int checksBefore = Volatile.Read(ref checks);
+                Volatile.Write(ref ready, 1);
+                args.Signal();
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(request), token);
+                // A fixed window: nothing is checked while the previous answer is still being sent.
+                await Task.Delay(250 + (round * 37 % 101), token);
+                Assert.Equal(checksBefore, Volatile.Read(ref checks));
+
+                // Read the rest of the first answer.
+                string head = Encoding.ASCII.GetString(buffer, 0, received);
+                int headerEnd = head.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                Assert.True(headerEnd > 0, "headers not in the first read");
+                long total = headerEnd + 4 + largeBody;
+                long count = received;
+                while (count < total)
+                {
+                    int read = await stream.ReadAsync(
+                        buffer.AsMemory(0, (int)Math.Min(buffer.Length, total - count)), token);
+                    Assert.True(read > 0, "connection closed during the first answer");
+                    count += read;
+                }
+
+                Stopwatch watch = Stopwatch.StartNew();
+                string second = "";
+                while (!second.EndsWith("second", StringComparison.Ordinal))
+                {
+                    int read = await stream.ReadAsync(buffer, token).AsTask()
+                        .WaitAsync(TimeSpan.FromSeconds(10), token);
+                    Assert.True(read > 0, "connection closed before the second answer");
+                    second += Encoding.ASCII.GetString(buffer, 0, read);
+                }
+                waits.Add(watch.Elapsed.TotalMilliseconds);
+                Assert.StartsWith("HTTP/1.1 200", second);
+            }
+
+            string all = string.Join(", ", waits.Select(w => w.ToString("0.0")));
+            TestContext.Current.TestOutputHelper.WriteLine($"second answer after the first was read: {all} ms");
+            Assert.True(Median(waits) < PromptMedianMs, $"median {Median(waits):0.0} ms; all: {all}");
+        }
+
         [Fact]
         public async Task Poll_WithNoEvents_StillTimesOut()
         {
