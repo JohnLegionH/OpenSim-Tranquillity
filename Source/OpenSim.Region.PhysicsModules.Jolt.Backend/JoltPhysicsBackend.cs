@@ -3954,13 +3954,16 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             }
         }
 
-        public void SetCharacterCarry(CharacterId character, Vector3 velocity)
+        public void SetCharacterCarry(CharacterId character, Vector3 velocity, bool awaitingControls = false)
         {
             if (!IsFinite(velocity)) { CountRejectedNonFinite(); return; }
             lock (_characterGate)
             {
                 if (_characters.TryGet(character.Value, out JoltCharacterRecord rec))
+                {
                     rec.Carry = new Vector3(velocity.X, velocity.Y, 0f);
+                    rec.CarryHold = awaitingControls ? ArrivalCarryHoldSeconds : 0f;
+                }
             }
         }
 
@@ -3971,10 +3974,35 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// </summary>
         internal const float ArrivalCarryFadeSeconds = 0.1f;
 
+        /// <summary>
+        /// How long the velocity of an arrival waits for the avatar's controls before it starts to fade (s). The viewer's first
+        /// AgentUpdate in a region it has just crossed into carries no movement key, held or not; a held key comes with its next
+        /// one. On walkable ground or flying, an avatar with no request goes no further in this wait and the fade after it than
+        /// its arrival speed would take it in 250 ms (0.15 s and the fade's 0.1 s), which is how long the region keeps a
+        /// movement request after a key is let go (ScenePresence.HandleAgentUpdate). It is a time, not a count of updates:
+        /// an AgentUpdate that changes no movement sends the engine nothing.
+        /// </summary>
+        internal const float ArrivalCarryHoldSeconds = 0.15f;
+
         // The velocity an avatar arrived with (SetCharacterCarry), taken to the step's walking intent: it stays as it was in the
         // air, and on walkable ground, and while flying, the part of it beyond the intent fades. Returns the horizontal velocity to move with.
         private static Vector3 RelaxArrivalCarry(JoltCharacterRecord rec, Vector3 intent, bool onWalkable, float dt)
         {
+            if (rec.CarryHold > 0f)
+            {
+                if (rec.DesiredVelocity != Vector3.Zero)
+                    rec.CarryHold = 0f;   // the controls have arrived
+                else if (rec.CarryHold >= dt)
+                {
+                    rec.CarryHold -= dt;
+                    return rec.Carry;
+                }
+                else
+                {
+                    dt -= rec.CarryHold;
+                    rec.CarryHold = 0f;
+                }
+            }
             Vector3 rel = rec.Carry - intent;
             if (onWalkable)
                 rel *= MathF.Exp(-dt / ArrivalCarryFadeSeconds);
@@ -5524,6 +5552,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public Vector3 Push;
         public float PushAllowance;
         public Vector3 Carry;                  // the horizontal velocity the avatar arrived with that its controls have not yet replaced (SetCharacterCarry)
+        public float CarryHold;                // how much longer (s) Carry waits for the controls before it fades
 
         public float Mass;                     // CharacterDesc.Mass: what a loose object striking the avatar meets
         public Vector3 StepVelocity;           // the velocity the avatar moved with in its last step

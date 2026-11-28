@@ -38,12 +38,19 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
     private sealed class MomentumActor : BasicActor
     {
         public readonly List<Vector3> Given = new();
+        public readonly List<Vector3> Arrived = new();
         public MomentumActor(Vector3 size) : base(size) { }
 
         public override void SetMomentum(Vector3 momentum)
         {
             Given.Add(momentum);
             Velocity = momentum;
+        }
+
+        public override void SetArrivalMomentum(Vector3 momentum)
+        {
+            Arrived.Add(momentum);
+            base.SetArrivalMomentum(momentum);
         }
     }
 
@@ -274,5 +281,20 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
         Assert.False(riderB.IsChildAgent);
         Assert.Equal(UUID.Zero, riderB.CarriedByGroup);
         Assert.Contains(new Vector3(0f, -3f, 0f), Actor(riderB).Given);
+        // the engine is told this is the velocity of an arrival, so it can keep it until the viewer's controls arrive
+        Assert.Contains(new Vector3(0f, -3f, 0f), Actor(riderB).Arrived);
+    }
+
+    [Fact]
+    public void A_teleport_within_the_region_hands_over_no_arrival_momentum()
+    {
+        TestHelpers.InMethod();
+        SetupTwoRegions();
+        ScenePresence sp = AddRider(0x11, Vector3.Zero);
+
+        sp.TeleportWithMomentum(new Vector3(100f, 100f, 25f), new Vector3(0f, -3f, 0f));
+
+        Assert.Contains(new Vector3(0f, -3f, 0f), Actor(sp).Given);
+        Assert.Empty(Actor(sp).Arrived);
     }
 }

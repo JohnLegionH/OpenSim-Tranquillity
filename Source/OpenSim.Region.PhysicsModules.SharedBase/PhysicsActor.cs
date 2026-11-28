@@ -590,6 +590,17 @@ public abstract class PhysicsActor
     public abstract void AvatarJump(float forceZ);
     public abstract void AddAngularForce(Vector3 force, bool pushforce);
     public abstract void SetMomentum(Vector3 momentum);
+
+    /// <summary>
+    /// The velocity of an avatar that has just crossed into the region. It gets here before the viewer's controls do: the
+    /// first AgentUpdate a viewer sends on arrival carries no movement key, held or not (the Linden viewer and Firestorm
+    /// clear the keys after each frame's update, then read the network, and send an update at once on
+    /// AgentMovementComplete: llappviewer.cpp idle, llviewermessage.cpp process_agent_movement_complete). An engine that
+    /// slows an avatar with no movement request can hold this velocity for that moment. The default is
+    /// <see cref="SetMomentum"/>.
+    /// </summary>
+    public virtual void SetArrivalMomentum(Vector3 momentum) => SetMomentum(momentum);
+
     public abstract void SubscribeEvents(int ms);
     public abstract void UnSubscribeEvents();
     public abstract bool SubscribedEvents();

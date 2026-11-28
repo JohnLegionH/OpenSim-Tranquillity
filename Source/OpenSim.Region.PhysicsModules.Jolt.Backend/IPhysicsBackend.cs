@@ -880,8 +880,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// command. The avatar keeps it while it is off the ground; on the ground it gives way to the velocity the avatar's
         /// controls ask for, over a tenth of a second, so an avatar holding a key goes on
         /// at its walking speed and one holding none comes to rest. The vertical part is the controller's own.
+        /// With <paramref name="awaitingControls"/>, for an avatar that has just arrived, the fade waits a moment for the
+        /// first movement request that is not zero, and not past it.
         /// </summary>
-        void SetCharacterCarry(CharacterId character, Vector3 velocity);
+        void SetCharacterCarry(CharacterId character, Vector3 velocity, bool awaitingControls = false);
 
         void SetCharacterMovement(
             CharacterId character, Vector3 desiredVelocity, bool jump, bool flying);
