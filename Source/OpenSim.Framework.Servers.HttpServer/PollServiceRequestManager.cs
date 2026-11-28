@@ -28,7 +28,6 @@
 using System.Collections;
 using System.Reflection;
 using OpenSim.Framework.Monitoring;
-using System.Collections.Concurrent;
 
 using Microsoft.Extensions.Logging;
 using OpenSim.Framework;
@@ -39,12 +38,15 @@ public class PollServiceRequestManager
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    private readonly ConcurrentQueue<PollServiceHttpRequest> m_retryRequests = new();
+    // Requests with nothing to send yet. They are checked again at the next periodic recheck, or at once when
+    // their event source signals.
+    private readonly List<PollServiceHttpRequest> m_parked = new();
+    private readonly object m_parkedLock = new();
     private readonly int m_WorkerThreadCount = 0;
     private ObjectJobEngine m_workerPool;
     private Thread m_retrysThread;
 
-    private bool m_running = false;
+    private volatile bool m_running = false;
 
     public PollServiceRequestManager(bool performResponsesAsync, uint pWorkerThreadCount, int pTimeout)
     {
@@ -71,14 +73,57 @@ public class PollServiceRequestManager
 
     private void ReQueueEvent(PollServiceHttpRequest req)
     {
-        if (m_running)
-            m_retryRequests.Enqueue(req);
+        lock (m_parkedLock)
+        {
+            if (m_running)
+                m_parked.Add(req);
+        }
+    }
+
+    // As ReQueueEvent, for a request that was found to have no events. A signal that arrived after
+    // signalsBeforeCheck was read found nothing parked to wake, so the request is checked again now.
+    private void ParkUnlessSignalled(PollServiceHttpRequest req, int signalsBeforeCheck)
+    {
+        lock (m_parkedLock)
+        {
+            if (!m_running)
+                return;
+
+            if (req.PollServiceArgs.EventSignal.Count == signalsBeforeCheck)
+                m_parked.Add(req);
+            else
+                m_workerPool.Enqueue(req);
+        }
+    }
+
+    internal void Wake(PollServiceSignal signal)
+    {
+        lock (m_parkedLock)
+        {
+            if (!m_running)
+                return;
+
+            for (int i = 0; i < m_parked.Count; )
+            {
+                PollServiceHttpRequest req = m_parked[i];
+                if (req.PollServiceArgs.EventSignal == signal)
+                {
+                    m_parked.RemoveAt(i);
+                    m_workerPool.Enqueue(req);
+                }
+                else
+                    i++;
+            }
+        }
     }
 
     public void Enqueue(PollServiceHttpRequest req)
     {
         if(m_running)
+        {
+            req.PollServiceArgs.EventSignal.Manager = this;
             m_workerPool.Enqueue(req);
+        }
     }
 
     private void CheckRetries()
@@ -87,8 +132,15 @@ public class PollServiceRequestManager
         {
             Thread.Sleep(100);
             Watchdog.UpdateThread();
-            while (m_running && m_retryRequests.TryDequeue(out PollServiceHttpRequest preq))
-                m_workerPool.Enqueue(preq);
+            lock (m_parkedLock)
+            {
+                if (!m_running)
+                    break;
+
+                foreach (PollServiceHttpRequest preq in m_parked)
+                    m_workerPool.Enqueue(preq);
+                m_parked.Clear();
+            }
         }
     }
 
@@ -103,7 +155,13 @@ public class PollServiceRequestManager
 
         try
         {
-            while (m_retryRequests.TryDequeue(out PollServiceHttpRequest req))
+            PollServiceHttpRequest[] parked;
+            lock (m_parkedLock)
+            {
+                parked = m_parked.ToArray();
+                m_parked.Clear();
+            }
+            foreach (PollServiceHttpRequest req in parked)
                 req.DoHTTPstop();
         }
         catch
@@ -144,6 +202,9 @@ public class PollServiceRequestManager
                 return;
             }
 
+            // Read before the check, so a signal that arrives during it is not missed.
+            int signals = req.PollServiceArgs.EventSignal.Count;
+
             if (req.PollServiceArgs.HasEvents(req.RequestID, req.PollServiceArgs.Id))
             {
                 try
@@ -171,7 +232,7 @@ public class PollServiceRequestManager
                 }
                 else
                 {
-                    ReQueueEvent(req);
+                    ParkUnlessSignalled(req, signals);
                 }
             }
         }

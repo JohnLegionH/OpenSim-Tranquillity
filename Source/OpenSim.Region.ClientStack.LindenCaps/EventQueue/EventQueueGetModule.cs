@@ -26,6 +26,7 @@
  */
 
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Reflection;
 using Nini.Config;
@@ -66,6 +67,8 @@ public partial class  EventQueueGetModule : IEventQueue, INonSharedRegionModule
 
     private readonly Dictionary<UUID, Queue<byte[]>> queues = new();
     private readonly Dictionary<UUID, UUID> m_AvatarQueueUUIDMapping = new();
+    // One per agent, shared by every poll handler registered for it, so that a new event wakes the waiting poll.
+    private readonly ConcurrentDictionary<UUID, PollServiceSignal> m_signals = new();
 
     #region INonSharedRegionModule methods
     public virtual void Initialise(IConfigSource config)
@@ -212,6 +215,7 @@ public partial class  EventQueueGetModule : IEventQueue, INonSharedRegionModule
                     OpenSim.Framework.XtLog.Mark("P12-eq-queued", m_scene.Name, avatarID, "msg=" + OpenSim.Framework.XtLog.EventName(evData));
                 lock (queue)
                     queue.Enqueue(evData);
+                WakePoll(avatarID);
             }
             else
             {
@@ -238,6 +242,7 @@ public partial class  EventQueueGetModule : IEventQueue, INonSharedRegionModule
                     OpenSim.Framework.XtLog.Mark("P12-eq-queued", m_scene.Name, avatarID, "msg=" + OpenSim.Framework.XtLog.EventName(evData));
                 lock (queue)
                     queue.Enqueue(evData);
+                WakePoll(avatarID);
             }
             else
             {
@@ -266,6 +271,7 @@ public partial class  EventQueueGetModule : IEventQueue, INonSharedRegionModule
                     OpenSim.Framework.XtLog.Mark("P12-eq-queued", m_scene.Name, avatarID, "msg=" + OpenSim.Framework.XtLog.EventName(o.ToArray()));
                 lock (queue)
                     queue.Enqueue(o.ToArray());
+                WakePoll(avatarID);
             }
             else
             {
@@ -284,6 +290,12 @@ public partial class  EventQueueGetModule : IEventQueue, INonSharedRegionModule
 
     #endregion
 
+    private void WakePoll(UUID agentID)
+    {
+        if (m_signals.TryGetValue(agentID, out PollServiceSignal signal))
+            signal.Set();
+    }
+
     private void ClientClosed(UUID agentID, Scene scene)
     {
         //m_log.LogDebug("[EVENTQUEUE]: Closed client {0} in region {1}", agentID, m_scene.RegionInfo.RegionName);
@@ -291,6 +303,7 @@ public partial class  EventQueueGetModule : IEventQueue, INonSharedRegionModule
         lock (queues)
         {
             queues.Remove(agentID);
+            m_signals.TryRemove(agentID, out _);
 
             lock (m_AvatarQueueUUIDMapping)
                 m_AvatarQueueUUIDMapping.Remove(agentID);
@@ -389,7 +402,10 @@ public partial class  EventQueueGetModule : IEventQueue, INonSharedRegionModule
 
         caps.RegisterPollHandler(
             "EventQueueGet",
-                new PollServiceEventArgs(null, GenerateEqgCapPath(eventQueueGetUUID), HasEvents, GetEvents, NoEvents, Drop, agentID, VIEWERKEEPALIVE));
+                new PollServiceEventArgs(null, GenerateEqgCapPath(eventQueueGetUUID), HasEvents, GetEvents, NoEvents, Drop, agentID, VIEWERKEEPALIVE)
+                {
+                    EventSignal = m_signals.GetOrAdd(agentID, _ => new PollServiceSignal())
+                });
     }
 
     public bool HasEvents(UUID _, UUID agentID)
