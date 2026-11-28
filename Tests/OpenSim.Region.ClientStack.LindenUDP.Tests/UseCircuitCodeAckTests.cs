@@ -177,7 +177,9 @@ public class UseCircuitCodeAckTests : OpenSimTestCase
         LLClientView client = OpenChildCircuit();
         ScenePresence presence = m_scene.GetScenePresence(m_circuit.AgentID);
         // A real arrival sends on a socket this test server never opens; the rule reads only this flag.
-        typeof(ScenePresence).GetProperty(nameof(ScenePresence.IsChildAgent)).SetValue(presence, false);
+        System.Reflection.PropertyInfo childFlag = typeof(ScenePresence).GetProperty(nameof(ScenePresence.IsChildAgent));
+        Assert.NotNull(childFlag);
+        childFlag.SetValue(presence, false);
         Assert.False(presence.IsChildAgent);
         m_udp.PacketsSent.Clear();
         int queued = client.UDPClient.PendingAcks.Count;
