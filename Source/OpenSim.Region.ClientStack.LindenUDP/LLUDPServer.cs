@@ -1074,7 +1074,7 @@ public class LLUDPServer : OpenSimUDPBase
     /// Actually send a packet to a client.
     /// </summary>
     /// <param name="outgoingPacket"></param>
-    internal void SendPacketFinal(OutgoingPacket outgoingPacket)
+    public virtual void SendPacketFinal(OutgoingPacket outgoingPacket)
     {
         UDPPacketBuffer buffer = outgoingPacket.Buffer;
         if(buffer == null) // canceled packet
@@ -1442,9 +1442,21 @@ public class LLUDPServer : OpenSimUDPBase
         else if (packet.Type == PacketType.CompletePingCheck)
         {
             double t = Util.GetTimeStampMS() - udpClient.m_lastStartpingTimeMS;
-            double c = 0.8 * udpClient.m_pingMS;
-            c += 0.2 * t;
-            int p = (int)c;
+            // The send time kept is the latest ping's, so only a reply to that ping is timed from its own send
+            byte pingID = ((CompletePingCheckPacket)packet).PingID.PingID;
+            int p;
+            if (!udpClient.RoundTripMeasured && pingID == unchecked((byte)(udpClient.CurrentPingSequence - 1)))
+            {
+                // The first measurement replaces the starting value, which is not one
+                p = (int)Math.Clamp(t, 0.0, 2000.0);
+                udpClient.RoundTripMeasured = true;
+            }
+            else
+            {
+                double c = 0.8 * udpClient.m_pingMS;
+                c += 0.2 * t;
+                p = (int)c;
+            }
             udpClient.m_pingMS = p;
             udpClient.UpdateRoundTrip(p);
             return;
@@ -1670,6 +1682,10 @@ public class LLUDPServer : OpenSimUDPBase
                 }
 
                 m_log.LogDebug("[LLUDPSERVER]: Client created");
+
+                // Ping now rather than at the next periodic send, so the circuit's round trip is measured as it opens
+                if (client is LLClientView newClient)
+                    SendPing(newClient.UDPClient);
 
                 Queue<UDPPacketBuffer> queue = null;
                 lock (m_pendingCache)

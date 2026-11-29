@@ -169,6 +169,8 @@ public sealed class LLUDPClient
 
     public double m_lastStartpingTimeMS;
     public int m_pingMS;
+    /// <summary>True once a ping reply has been timed. Until then <see cref="PingTimeMS"/> is a starting value.</summary>
+    public bool RoundTripMeasured;
 
     public int PingTimeMS
     {
