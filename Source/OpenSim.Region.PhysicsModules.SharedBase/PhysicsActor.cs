@@ -598,7 +598,9 @@ public abstract class PhysicsActor
     /// AgentMovementComplete: llappviewer.cpp idle, llviewermessage.cpp process_agent_movement_complete). An engine that
     /// slows an avatar with no movement request can hold this velocity until the held key can have arrived:
     /// <paramref name="roundTripSeconds"/> is the viewer's round trip as this region measures it on its circuit
-    /// (IClientAPI.PingTimeMS), 0 if it is not known. The default is <see cref="SetMomentum"/>.
+    /// (IClientAPI.PingTimeMS; an NPC, which has no circuit, gives 0). The region pings every 5 s and smooths the
+    /// replies from a start of 20 ms, so a circuit that has been open only a short while reads a long round trip low.
+    /// The default is <see cref="SetMomentum"/>.
     /// </summary>
     public virtual void SetArrivalMomentum(Vector3 momentum, float roundTripSeconds) => SetMomentum(momentum);
 
