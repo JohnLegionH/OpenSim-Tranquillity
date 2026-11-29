@@ -2382,6 +2382,9 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         m_entityProps.Remove(localIDs);
         m_entityUpdates.Remove(localIDs);
 
+        if (OpenSim.Framework.XtLog.Enabled)
+            OpenSim.Framework.XtLog.Mark("P21-kill", m_scene.Name, AgentId, "ids=" + string.Join(",", localIDs));
+
         KillObjectPacket kill = (KillObjectPacket)PacketPool.Instance.GetPacket(PacketType.KillObject);
 
         int perpacket = localIDs.Count;
@@ -4606,6 +4609,10 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
     /// </summary>
     public void SendAppearance(UUID targetID, byte[] visualParams, byte[] textureEntry, float hover, int cofVersion)
     {
+        if (targetID == AgentId)
+            OpenSim.Framework.XtLog.Mark("P21-appearance", m_scene.Name, AgentId,
+                $"cof={cofVersion} te={textureEntry.Length} vp={visualParams?.Length ?? 0}");
+
         // doing post zero encode, because odds of beeing bad are not that low
         UDPPacketBuffer buf = OpenSimUDPBase.GetNewUDPBuffer(m_udpClient.RemoteEndPoint);
         Buffer.BlockCopy(AvatarAppearanceHeader, 0, buf.Data, 0, 10);
@@ -4667,6 +4674,9 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
 
     public void SendAnimations(UUID[] animations, int[] seqs, UUID sourceAgentId, UUID[] objectIDs)
     {
+        if (sourceAgentId == AgentId)
+            OpenSim.Framework.XtLog.Mark("P21-animation", m_scene.Name, AgentId, $"count={animations.Length}");
+
         //            m_log.LogDebug("[LLCLIENTVIEW]: Sending animations for {0} to {1}", sourceAgentId, Name);
 
         UDPPacketBuffer buf = OpenSimUDPBase.GetNewUDPBuffer(m_udpClient.RemoteEndPoint);
@@ -4770,6 +4780,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         if (ent is not ScenePresence && ent is not SceneObjectPart)
             return;
 
+        XtOwn(ent, "full-immediate");
+
         UDPPacketBuffer buf = OpenSimUDPBase.GetNewUDPBuffer(m_udpClient.RemoteEndPoint);
         Buffer.BlockCopy(objectUpdateHeader, 0, buf.Data, 0, 7);
 
@@ -4794,6 +4806,8 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
     {
         if (ent is null)
             return;
+
+        XtOwn(ent, "terse-immediate");
 
         UDPPacketBuffer buf = OpenSimUDPBase.GetNewUDPBuffer(m_udpClient.RemoteEndPoint);
 
@@ -5010,6 +5024,20 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         else if (entity is ScenePresence sp && sp.UUID == AgentId)
             OpenSim.Framework.XtLog.Mark("P17-own-update-" + stage, m_scene.Name, sp.UUID,
                 $"child={sp.IsChildAgent} parent={sp.ParentID} pos={sp.AbsolutePosition} vel={sp.Velocity}");
+    }
+
+    // TEMPORARY measurement aid: what this viewer is sent about its own avatar and what it wears
+    private void XtOwn(ISceneEntity entity, string kind, PrimUpdateFlags flags = 0)
+    {
+        if (!OpenSim.Framework.XtLog.Enabled)
+            return;
+        if (entity is ScenePresence sp && sp.UUID == AgentId)
+            OpenSim.Framework.XtLog.Mark("P21-avatar-" + kind, m_scene.Name, AgentId,
+                $"local={sp.LocalId} parent={sp.ParentID} child={sp.IsChildAgent} flags={(uint)flags:x}");
+        else if (entity is SceneObjectPart p && p.ParentGroup is not null && p.ParentGroup.IsAttachment
+                && p.ParentGroup.AttachedAvatar == AgentId)
+            OpenSim.Framework.XtLog.Mark("P21-attach-" + kind, m_scene.Name, AgentId,
+                $"local={p.LocalId} root={p.ParentGroup.RootPart.LocalId} point={p.ParentGroup.AttachmentPoint} flags={(uint)flags:x}");
     }
 
     private void ProcessEntityUpdates(int maxUpdatesBytes)
@@ -5358,6 +5386,17 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
             return;
 
         timeDilation = Utils.FloatZeroOneToushort(m_scene.TimeDilation);
+
+        // TEMPORARY measurement aid, in the order the lists are sent below
+        if (OpenSim.Framework.XtLog.Enabled)
+        {
+            foreach (var (list, kind) in new[] { (objectUpdates, "full"), (compressedUpdates, "compressed"),
+                         (objectUpdateProbes, "cached"), (terseUpdates, "terse") })
+                if (list is not null)
+                    foreach (EntityUpdate xt in list)
+                        XtOwn(xt.Entity, kind, xt.Flags);
+        }
+
         if (objectUpdates is not null)
         {
             //List<EntityUpdate> tau = new List<EntityUpdate>(30);
