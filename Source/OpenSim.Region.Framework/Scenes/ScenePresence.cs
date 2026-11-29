@@ -1616,7 +1616,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 // rest relative to it; handing over the old velocity would count the object's motion twice.
                 Vector3 vel = carried ? Vector3.Zero : Velocity;
                 AddToPhysicalScene(isFlying);
-                PhysicsActor?.SetArrivalMomentum(vel);
+                PhysicsActor?.SetArrivalMomentum(vel, ControllingClient.PingTimeMS / 1000f);
             }
             else
             {

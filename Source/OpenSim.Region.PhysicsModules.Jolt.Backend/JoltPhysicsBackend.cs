@@ -3954,7 +3954,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             }
         }
 
-        public void SetCharacterCarry(CharacterId character, Vector3 velocity, bool awaitingControls = false)
+        public void SetCharacterCarry(CharacterId character, Vector3 velocity, float? arrivalRoundTripSeconds = null)
         {
             if (!IsFinite(velocity)) { CountRejectedNonFinite(); return; }
             lock (_characterGate)
@@ -3962,7 +3962,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 if (_characters.TryGet(character.Value, out JoltCharacterRecord rec))
                 {
                     rec.Carry = new Vector3(velocity.X, velocity.Y, 0f);
-                    rec.CarryHold = awaitingControls ? ArrivalCarryHoldSeconds : 0f;
+                    rec.CarryHold = arrivalRoundTripSeconds is float roundTrip ? ArrivalCarryHoldFor(roundTrip) : 0f;
                 }
             }
         }
@@ -3975,14 +3975,25 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         internal const float ArrivalCarryFadeSeconds = 0.1f;
 
         /// <summary>
-        /// How long the velocity of an arrival waits for the avatar's controls before it starts to fade (s). The viewer's first
-        /// AgentUpdate in a region it has just crossed into carries no movement key, held or not; a held key comes with its next
-        /// one. On walkable ground or flying, an avatar with no request goes no further in this wait and the fade after it than
-        /// its arrival speed would take it in 250 ms (0.15 s and the fade's 0.1 s), which is how long the region keeps a
-        /// movement request after a key is let go (ScenePresence.HandleAgentUpdate). It is a time, not a count of updates:
-        /// an AgentUpdate that changes no movement sends the engine nothing.
+        /// How long the velocity of an arrival waits for the avatar's controls before it starts to fade (s): the viewer's round
+        /// trip plus <see cref="ArrivalCarryHoldMarginSeconds"/>, no less than <see cref="ArrivalCarryHoldMinSeconds"/> and no
+        /// more than <see cref="ArrivalCarryHoldMaxSeconds"/>. The viewer's first AgentUpdate in a region it has just crossed
+        /// into carries no movement key, held or not; a held key comes with its next one, so it reaches the region about a
+        /// round trip and a viewer frame after the region has told the viewer it arrived. The margin is for that frame and for
+        /// the time packets wait at either end. On walkable ground or flying, an avatar with no request goes about as far in
+        /// the wait and the fade after it as its arrival speed would take it in the wait plus the fade's 0.1 s: 0.25 s at the
+        /// shortest wait, which is how long the region keeps a movement request after a key is let go
+        /// (ScenePresence.HandleAgentUpdate), and 0.6 s at the longest. It is a time, not a count of updates: an AgentUpdate
+        /// that changes no movement sends the engine nothing.
         /// </summary>
-        internal const float ArrivalCarryHoldSeconds = 0.15f;
+        internal static float ArrivalCarryHoldFor(float roundTripSeconds) =>
+            float.IsFinite(roundTripSeconds)
+                ? Math.Clamp(roundTripSeconds + ArrivalCarryHoldMarginSeconds, ArrivalCarryHoldMinSeconds, ArrivalCarryHoldMaxSeconds)
+                : ArrivalCarryHoldMinSeconds;
+
+        internal const float ArrivalCarryHoldMarginSeconds = 0.1f;
+        internal const float ArrivalCarryHoldMinSeconds = 0.15f;
+        internal const float ArrivalCarryHoldMaxSeconds = 0.5f;
 
         // The velocity an avatar arrived with (SetCharacterCarry), taken to the step's walking intent: it stays as it was in the
         // air, and on walkable ground, and while flying, the part of it beyond the intent fades. Returns the horizontal velocity to move with.

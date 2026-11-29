@@ -16,10 +16,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Tests;
 
 /// <summary>
 /// A held movement key reaches the region an avatar crosses into a moment after the avatar does: the viewer's first
-/// AgentUpdate there carries no key. The avatar keeps the velocity it arrived with through that moment
-/// (SetArrivalMomentum), and one whose key was let go still stops within the distance a key let go inside a region takes
-/// it, where the region keeps the movement request for 250 ms after the release. Each step here is one 1/45 s physics
-/// step. Serial with the other native tests: every scene steps a real backend on the shared job pool.
+/// AgentUpdate there carries no key, and the held key comes about a round trip and a frame or two later. The avatar keeps
+/// the velocity it arrived with through that moment (SetArrivalMomentum), for a time set by the viewer's round trip, and
+/// one with no key stops within a stated distance. With a short round trip that is no further than a key let go inside a
+/// region takes it, where the region keeps the movement request for 250 ms after the release. Each step here is one
+/// 1/45 s physics step. Serial with the other native tests: every scene steps a real backend on the shared job pool.
 /// </summary>
 [Collection(JoltNativeSerial.Name)]
 public class AvatarArrivalHoldTests
@@ -35,7 +36,6 @@ public class AvatarArrivalHoldTests
     private const float Ground = 25f;
     private const float Altitude = 40f;
     private const float Request = 4.096f;              // the request core makes for a held forward key
-    private const int KeyArrivesAfter = 6;             // steps (0.133 s) from the avatar's arrival to its held key
     private const int ReleaseDelaySteps = 11;          // steps (0.244 s) inside the 250 ms core keeps a released request
 
     private static readonly float StandHalf = JoltCharacter.StandHalfFor(Run.AvatarSize);
@@ -109,10 +109,21 @@ public class AvatarArrivalHoldTests
         finally { scene.Dispose(); }
     }
 
+    // The key arrives after 6, 9, 16 and 19 steps: 0.133, 0.200, 0.356 and 0.422 s. For round trips of 120 and 350 ms
+    // that is the round trip itself, and the round trip with two 30 fps frames on top. A round trip of 0 gets the
+    // shortest wait.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void An_arriving_avatar_keeps_its_speed_until_its_held_key_reaches_the_region(bool flying)
+    [InlineData(false, 0, 6)]
+    [InlineData(true, 0, 6)]
+    [InlineData(false, 120, 6)]
+    [InlineData(true, 120, 6)]
+    [InlineData(false, 120, 9)]
+    [InlineData(true, 120, 9)]
+    [InlineData(false, 350, 16)]
+    [InlineData(true, 350, 16)]
+    [InlineData(false, 350, 19)]
+    [InlineData(true, 350, 19)]
+    public void An_arriving_avatar_keeps_its_speed_until_its_held_key_reaches_the_region(bool flying, int roundTripMs, int keyArrivesAfter)
     {
         double speed = SteadySpeed(flying);
         JoltScene scene = NewScene();
@@ -121,15 +132,15 @@ public class AvatarArrivalHoldTests
             JoltCharacter av = NewAvatar(scene, flying);
             // a crossing arrival: the avatar is made, then given the velocity it crossed with; the first AgentUpdate
             // has no key, which sends the engine no new movement request
-            av.SetArrivalMomentum(new Vector3((float)speed, 0f, 0f));
+            av.SetArrivalMomentum(new Vector3((float)speed, 0f, 0f), roundTripMs / 1000f);
             double lowest = double.MaxValue;
-            for (int i = 0; i < 20; i++)
+            for (int i = 0; i < 30; i++)
             {
-                if (i == KeyArrivesAfter)
+                if (i == keyArrivesAfter)
                     av.TargetVelocity = new Vector3(Request, 0f, 0f);
                 lowest = Math.Min(lowest, Advance(scene, av));
             }
-            Say($"HOLD key after {KeyArrivesAfter} steps, flying {flying}: lowest {F(lowest)} m/s, steady {F(speed)} m/s");
+            Say($"HOLD round trip {roundTripMs} ms, key after {keyArrivesAfter} steps, flying {flying}: lowest {F(lowest)} m/s, steady {F(speed)} m/s");
             Assert.True(lowest >= speed - 0.15, $"it slowed to {F(lowest)} m/s from {F(speed)} m/s");
         }
         finally { scene.Dispose(); }
@@ -147,7 +158,7 @@ public class AvatarArrivalHoldTests
         {
             JoltCharacter av = NewAvatar(scene, flying);
             float from = av.Position.X;
-            av.SetArrivalMomentum(new Vector3((float)speed, 0f, 0f));
+            av.SetArrivalMomentum(new Vector3((float)speed, 0f, 0f), 0.02f);
             for (int i = 0; i < 135; i++)
                 Advance(scene, av);
             double travelled = av.Position.X - from;
@@ -155,6 +166,33 @@ public class AvatarArrivalHoldTests
             Say($"HOLD no key ever, flying {flying}: travelled {F(travelled)} m, a release inside a region {F(release)} m, at {F(speed)} m/s");
             Assert.True(last < 0.1, $"it is still moving at {F(last)} m/s");
             Assert.True(travelled <= release, $"it went {F(travelled)} m against {F(release)} m for a release inside a region");
+        }
+        finally { scene.Dispose(); }
+    }
+
+    // With no key the avatar goes about as far as its arrival speed takes it in the wait and the fade's 0.1 s: 0.55 s at
+    // a 350 ms round trip, and no more than 0.6 s however long the round trip is.
+    [Theory]
+    [InlineData(false, 350, 0.55)]
+    [InlineData(true, 350, 0.55)]
+    [InlineData(false, 2000, 0.6)]
+    [InlineData(true, 2000, 0.6)]
+    public void An_arriving_avatar_with_no_key_stops_within_the_distance_its_round_trip_allows(bool flying, int roundTripMs, double seconds)
+    {
+        double speed = SteadySpeed(flying);
+        JoltScene scene = NewScene();
+        try
+        {
+            JoltCharacter av = NewAvatar(scene, flying);
+            float from = av.Position.X;
+            av.SetArrivalMomentum(new Vector3((float)speed, 0f, 0f), roundTripMs / 1000f);
+            for (int i = 0; i < 135; i++)
+                Advance(scene, av);
+            double travelled = av.Position.X - from;
+            double last = Advance(scene, av);
+            Say($"HOLD no key, round trip {roundTripMs} ms, flying {flying}: travelled {F(travelled)} m, {F(seconds)} s at {F(speed)} m/s is {F(speed * seconds)} m");
+            Assert.True(last < 0.1, $"it is still moving at {F(last)} m/s");
+            Assert.InRange(travelled, speed * (seconds - 0.06), speed * (seconds + 0.01));
         }
         finally { scene.Dispose(); }
     }
@@ -169,7 +207,7 @@ public class AvatarArrivalHoldTests
         try
         {
             JoltCharacter av = NewAvatar(scene, flying);
-            av.SetArrivalMomentum(new Vector3((float)speed, 0f, 0f));
+            av.SetArrivalMomentum(new Vector3((float)speed, 0f, 0f), 0.35f);
             av.TargetVelocity = new Vector3(Request, 0f, 0f);
             Advance(scene, av);
             av.TargetVelocity = Vector3.Zero;

@@ -378,16 +378,16 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         public override void SetMomentum(Vector3 momentum)
         {
             if (!NonFiniteGuard.Ok(momentum)) { NonFiniteGuard.Rejected(ref _nonFiniteLogTicks, "avatar", LocalID, "Momentum", momentum.ToString()); return; }
-            CarryOn(momentum, awaitingControls: false);
+            CarryOn(momentum, arrivalRoundTripSeconds: null);
         }
 
-        public override void SetArrivalMomentum(Vector3 momentum)
+        public override void SetArrivalMomentum(Vector3 momentum, float roundTripSeconds)
         {
             if (!NonFiniteGuard.Ok(momentum)) { NonFiniteGuard.Rejected(ref _nonFiniteLogTicks, "avatar", LocalID, "Momentum", momentum.ToString()); return; }
-            CarryOn(momentum, awaitingControls: true);
+            CarryOn(momentum, arrivalRoundTripSeconds: roundTripSeconds);
         }
 
-        private void CarryOn(Vector3 momentum, bool awaitingControls)
+        private void CarryOn(Vector3 momentum, float? arrivalRoundTripSeconds)
         {
             _velocity = momentum;
             // The velocity an avatar arrived with is handed to the backend as momentum, which gives way to whatever its controls ask
@@ -395,7 +395,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             // until the avatar's controls next set one, and an avatar that crossed with no key held would never stop. A flight's
             // vertical part is not carried: a flying avatar's climb and descent follow its controls, as they do when a key is let go.
             if (_character.IsValid)
-                _backend.SetCharacterCarry(_character, ToS(momentum), awaitingControls);
+                _backend.SetCharacterCarry(_character, ToS(momentum), arrivalRoundTripSeconds);
             PushMovement();
         }
 

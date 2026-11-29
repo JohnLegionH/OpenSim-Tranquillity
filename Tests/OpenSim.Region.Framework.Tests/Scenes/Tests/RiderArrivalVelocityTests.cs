@@ -39,6 +39,7 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
     {
         public readonly List<Vector3> Given = new();
         public readonly List<Vector3> Arrived = new();
+        public readonly List<float> ArrivalRoundTrips = new();
         public MomentumActor(Vector3 size) : base(size) { }
 
         public override void SetMomentum(Vector3 momentum)
@@ -47,10 +48,11 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
             Velocity = momentum;
         }
 
-        public override void SetArrivalMomentum(Vector3 momentum)
+        public override void SetArrivalMomentum(Vector3 momentum, float roundTripSeconds)
         {
             Arrived.Add(momentum);
-            base.SetArrivalMomentum(momentum);
+            ArrivalRoundTrips.Add(roundTripSeconds);
+            base.SetArrivalMomentum(momentum, roundTripSeconds);
         }
     }
 
@@ -276,6 +278,8 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
         AgentData received = new();
         received.Unpack(data.Pack(new EntityTransferContext()), null, new EntityTransferContext());
         m_sceneB.GetScenePresence(rider.UUID).UpdateChildAgent(received);
+        // the round trip the destination region has measured on its own circuit to the viewer
+        ((TestClient)m_sceneB.GetScenePresence(rider.UUID).ControllingClient).PingTimeMS = 350;
 
         ScenePresence riderB = Arrive(rider.UUID);
         Assert.False(riderB.IsChildAgent);
@@ -283,6 +287,7 @@ public class RiderArrivalVelocityTests : OpenSimTestCase
         Assert.Contains(new Vector3(0f, -3f, 0f), Actor(riderB).Given);
         // the engine is told this is the velocity of an arrival, so it can keep it until the viewer's controls arrive
         Assert.Contains(new Vector3(0f, -3f, 0f), Actor(riderB).Arrived);
+        Assert.Equal(0.35f, Assert.Single(Actor(riderB).ArrivalRoundTrips), 0.0005f);
     }
 
     [Fact]

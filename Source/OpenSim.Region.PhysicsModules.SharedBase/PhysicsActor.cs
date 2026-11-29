@@ -596,10 +596,11 @@ public abstract class PhysicsActor
     /// first AgentUpdate a viewer sends on arrival carries no movement key, held or not (the Linden viewer and Firestorm
     /// clear the keys after each frame's update, then read the network, and send an update at once on
     /// AgentMovementComplete: llappviewer.cpp idle, llviewermessage.cpp process_agent_movement_complete). An engine that
-    /// slows an avatar with no movement request can hold this velocity for that moment. The default is
-    /// <see cref="SetMomentum"/>.
+    /// slows an avatar with no movement request can hold this velocity until the held key can have arrived:
+    /// <paramref name="roundTripSeconds"/> is the viewer's round trip as this region measures it on its circuit
+    /// (IClientAPI.PingTimeMS), 0 if it is not known. The default is <see cref="SetMomentum"/>.
     /// </summary>
-    public virtual void SetArrivalMomentum(Vector3 momentum) => SetMomentum(momentum);
+    public virtual void SetArrivalMomentum(Vector3 momentum, float roundTripSeconds) => SetMomentum(momentum);
 
     public abstract void SubscribeEvents(int ms);
     public abstract void UnSubscribeEvents();
