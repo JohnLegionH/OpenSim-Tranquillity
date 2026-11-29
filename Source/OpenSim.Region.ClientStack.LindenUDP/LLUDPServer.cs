@@ -975,18 +975,56 @@ public class LLUDPServer : OpenSimUDPBase
 
     public void SendPing(LLUDPClient udpClient)
     {
+        SendPing(udpClient, seedsRoundTrip: false);
+    }
+
+    private void SendPing(LLUDPClient udpClient, bool seedsRoundTrip)
+    {
         UDPPacketBuffer buf = GetNewUDPBuffer(udpClient.RemoteEndPoint);
         Buffer.BlockCopy(StartPingCheckHeader, 0, buf.Data, 0, 7);
         byte[] data = buf.Data;
 
-        data[7] = udpClient.CurrentPingSequence++;
+        byte pingID = udpClient.CurrentPingSequence++;
+        data[7] = pingID;
         // older seq number of our un ack packets, so viewers could clean deduplication lists TODO
         Utils.UIntToBytes(udpClient.NeedAcks.Oldest(), data, 8);
 
         buf.DataLength = 12;
-        SendUDPPacket(udpClient, buf, ThrottleOutPacketType.Unknown);
 
-        udpClient.m_lastStartpingTimeMS = Util.GetTimeStampMS();
+        // Recorded before the send: the reply can be handled on another thread
+        double now = Util.GetTimeStampMS();
+        udpClient.SeedPing[pingID] = seedsRoundTrip;
+        udpClient.PingSentMS[pingID] = now;
+        udpClient.m_lastStartpingTimeMS = now;
+
+        SendUDPPacket(udpClient, buf, ThrottleOutPacketType.Unknown);
+    }
+
+    // A circuit's round trip starts as the shortest of a few pings sent as it opens. A viewer that is busy then can
+    // answer one of them late, and a late answer only ever makes a round trip look longer.
+    private const int RoundTripSeedPings = 3;
+    private const double RoundTripSeedIntervalMS = 200.0;
+
+    private void StartRoundTripSeed(LLUDPClient udpClient)
+    {
+        // a repeated UseCircuitCode can bring a circuit through here again
+        if (udpClient.NextSeedPingMS != 0)
+            return;
+
+        SendPing(udpClient, seedsRoundTrip: true);
+        udpClient.NextSeedPingMS = Util.GetTimeStampMS() + RoundTripSeedIntervalMS;
+        udpClient.SeedPingsLeft = RoundTripSeedPings - 1;
+    }
+
+    /// <summary>Sends the next of the pings that seed a circuit's round trip, if one is due at this time.</summary>
+    public void SendDueSeedPing(LLUDPClient udpClient, double nowMS)
+    {
+        if (udpClient.SeedPingsLeft <= 0 || nowMS < udpClient.NextSeedPingMS)
+            return;
+
+        udpClient.NextSeedPingMS = nowMS + RoundTripSeedIntervalMS;
+        udpClient.SeedPingsLeft--;
+        SendPing(udpClient, seedsRoundTrip: true);
     }
 
     static private readonly byte[] CompletePingCheckHeader = new byte[] {
@@ -1074,7 +1112,7 @@ public class LLUDPServer : OpenSimUDPBase
     /// Actually send a packet to a client.
     /// </summary>
     /// <param name="outgoingPacket"></param>
-    internal void SendPacketFinal(OutgoingPacket outgoingPacket)
+    public virtual void SendPacketFinal(OutgoingPacket outgoingPacket)
     {
         UDPPacketBuffer buffer = outgoingPacket.Buffer;
         if(buffer == null) // canceled packet
@@ -1441,10 +1479,30 @@ public class LLUDPServer : OpenSimUDPBase
         }
         else if (packet.Type == PacketType.CompletePingCheck)
         {
-            double t = Util.GetTimeStampMS() - udpClient.m_lastStartpingTimeMS;
-            double c = 0.8 * udpClient.m_pingMS;
-            c += 0.2 * t;
-            int p = (int)c;
+            byte pingID = ((CompletePingCheckPacket)packet).PingID.PingID;
+            double sent = udpClient.PingSentMS[pingID];
+            bool seedsRoundTrip = sent != 0 && udpClient.SeedPing[pingID];
+            udpClient.PingSentMS[pingID] = 0;
+            udpClient.SeedPing[pingID] = false;
+
+            // A reply is timed from its own ping; one with no send time recorded, from the latest ping
+            double t = Util.GetTimeStampMS() - (sent != 0 ? sent : udpClient.m_lastStartpingTimeMS);
+
+            int p;
+            if (seedsRoundTrip)
+            {
+                // The shortest of these replies is the round trip so far: it replaces the figure, it is not averaged in
+                if (t >= udpClient.SeedRoundTripMS)
+                    return;
+                udpClient.SeedRoundTripMS = t;
+                p = (int)Math.Min(t, 2000.0);
+            }
+            else
+            {
+                double c = 0.8 * udpClient.m_pingMS;
+                c += 0.2 * t;
+                p = (int)c;
+            }
             udpClient.m_pingMS = p;
             udpClient.UpdateRoundTrip(p);
             return;
@@ -1670,6 +1728,10 @@ public class LLUDPServer : OpenSimUDPBase
                 }
 
                 m_log.LogDebug("[LLUDPSERVER]: Client created");
+
+                // Measure the round trip as the circuit opens, ahead of the periodic pings
+                if (client is LLClientView newClient)
+                    StartRoundTripSeed(newClient.UDPClient);
 
                 Queue<UDPPacketBuffer> queue = null;
                 lock (m_pendingCache)
@@ -1979,6 +2041,9 @@ public class LLUDPServer : OpenSimUDPBase
 
                         if (m_sendPing)
                             SendPing(udpClient);
+
+                        if (udpClient.SeedPingsLeft > 0)
+                            SendDueSeedPing(udpClient, Util.GetTimeStampMS());
                     }
 
                     // Dequeue any outgoing packets that are within the throttle limits

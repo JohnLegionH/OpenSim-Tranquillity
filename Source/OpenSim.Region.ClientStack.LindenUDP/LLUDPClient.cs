@@ -169,6 +169,16 @@ public sealed class LLUDPClient
 
     public double m_lastStartpingTimeMS;
     public int m_pingMS;
+    /// <summary>When each StartPingCheck was sent, by its PingID; 0 once its reply is in.</summary>
+    public readonly double[] PingSentMS = new double[256];
+    /// <summary>When the next of the pings that seed the round trip is due; 0 before the first of them.</summary>
+    public double NextSeedPingMS;
+    /// <summary>How many of the pings that seed the round trip are still to be sent.</summary>
+    internal volatile int SeedPingsLeft;
+    /// <summary>True for a PingID whose latest ping is one of those that seed the round trip.</summary>
+    internal readonly bool[] SeedPing = new bool[256];
+    /// <summary>The shortest round trip a reply to one of those pings has measured.</summary>
+    internal double SeedRoundTripMS = double.MaxValue;
 
     public int PingTimeMS
     {

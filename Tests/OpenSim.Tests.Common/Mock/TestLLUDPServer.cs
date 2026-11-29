@@ -58,6 +58,14 @@ public class TestLLUDPServer : LLUDPServer
         CategoriesSent.Add(ThrottleOutPacketType.Unknown);
     }
 
+    /// <summary>No socket is opened, so a datagram built by hand, such as a ping, goes nowhere.</summary>
+    public override void SendPacketFinal(OutgoingPacket outgoingPacket)
+    {
+    }
+
+    /// <summary>One pass of the outgoing packet handler over this client.</summary>
+    public void RunOutgoingHandler(IClientAPI client) => ClientOutgoingPacketHandler(client);
+
     public override void SendPacket(
         LLUDPClient udpClient, Packet packet, ThrottleOutPacketType category, bool allowSplitting, UnackedPacketMethod method)
     {
