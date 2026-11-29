@@ -60,8 +60,10 @@ public class VehicleInWorldzMouselookTurnTests
         double settled = hold.Where(s => Math.Abs(HeadingDegrees(s) - 90.0) > 0.5).Select(s => s.T).DefaultIfEmpty(0.0).Max();
         // Under InWorldz steering stops inside the dead zone: the time the heading is last more than a degree from the camera's.
         double settledInDeadZone = hold.Where(s => Math.Abs(HeadingDegrees(s) - 90.0) > 1.0).Select(s => s.T).DefaultIfEmpty(0.0).Max();
+        double worstFrom5 = hold.Where(s => s.T >= 5.0).Select(s => Math.Abs(HeadingDegrees(s) - 90.0)).DefaultIfEmpty(0.0).Max();
         _out.WriteLine($"{behaviour} physics {physicsRate,4} Hz: peak heading {peak:0.00} deg (overshoot {peak - 90.0:0.00}); settled (last time over 0.5 deg off) {settled:0.00} s; " +
-                       $"error at 1 s {Err(1.0):0.00}, 2 s {Err(2.0):0.00}, 3 s {Err(3.0):0.00}, 5 s {Err(5.0):0.00}, 8 s {Err(8.0):0.00}, 12 s {Err(12.0):0.00}, 16 s {Err(16.0):0.00}");
+                       $"error at 1 s {Err(1.0):0.00}, 2 s {Err(2.0):0.00}, 3 s {Err(3.0):0.00}, 5 s {Err(5.0):0.00}, 8 s {Err(8.0):0.00}, 12 s {Err(12.0):0.00}, 16 s {Err(16.0):0.00}; " +
+                       $"largest error from 5 s {worstFrom5:0.000}");
         if (behaviour == "SecondLife")
         {
             Assert.InRange(peak - 90.0, 5.0, 20.0);
