@@ -38,9 +38,10 @@ public class PollServiceRequestManager
 {
     private static readonly ILogger m_log = LoggerProvider.CreateLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-    // Requests with nothing to send yet. They are checked again at the next periodic recheck, or at once when
-    // their event source signals.
-    private readonly List<PollServiceHttpRequest> m_parked = new();
+    // The signals that have requests with nothing to send yet; each signal holds its own. They are checked again
+    // at the next periodic recheck, or at once when their source signals. Held by signal so that a signal costs
+    // the same however many other requests are waiting.
+    private readonly HashSet<PollServiceSignal> m_parked = new();
     private readonly object m_parkedLock = new();
     private readonly int m_WorkerThreadCount = 0;
     private ObjectJobEngine m_workerPool;
@@ -76,8 +77,24 @@ public class PollServiceRequestManager
         lock (m_parkedLock)
         {
             if (m_running)
-                m_parked.Add(req);
+                Park(req);
         }
+    }
+
+    // The caller holds m_parkedLock.
+    private void Park(PollServiceHttpRequest req)
+    {
+        PollServiceSignal signal = req.PollServiceArgs.EventSignal;
+        signal.Waiting.Add(req);
+        m_parked.Add(signal);
+    }
+
+    // The caller holds m_parkedLock, and removes the signal from m_parked.
+    private void CheckWaiting(PollServiceSignal signal)
+    {
+        foreach (PollServiceHttpRequest req in signal.Waiting)
+            m_workerPool.Enqueue(req);
+        signal.Waiting.Clear();
     }
 
     // As ReQueueEvent, for a request that was found to have no events. A signal that arrived after
@@ -90,7 +107,7 @@ public class PollServiceRequestManager
                 return;
 
             if (req.PollServiceArgs.EventSignal.Count == signalsBeforeCheck)
-                m_parked.Add(req);
+                Park(req);
             else
                 m_workerPool.Enqueue(req);
         }
@@ -100,20 +117,8 @@ public class PollServiceRequestManager
     {
         lock (m_parkedLock)
         {
-            if (!m_running)
-                return;
-
-            for (int i = 0; i < m_parked.Count; )
-            {
-                PollServiceHttpRequest req = m_parked[i];
-                if (req.PollServiceArgs.EventSignal == signal)
-                {
-                    m_parked.RemoveAt(i);
-                    m_workerPool.Enqueue(req);
-                }
-                else
-                    i++;
-            }
+            if (m_running && m_parked.Remove(signal))
+                CheckWaiting(signal);
         }
     }
 
@@ -132,15 +137,20 @@ public class PollServiceRequestManager
         {
             Thread.Sleep(100);
             Watchdog.UpdateThread();
-            lock (m_parkedLock)
-            {
-                if (!m_running)
-                    break;
+            RecheckParked();
+        }
+    }
 
-                foreach (PollServiceHttpRequest preq in m_parked)
-                    m_workerPool.Enqueue(preq);
-                m_parked.Clear();
-            }
+    private void RecheckParked()
+    {
+        lock (m_parkedLock)
+        {
+            if (!m_running)
+                return;
+
+            foreach (PollServiceSignal signal in m_parked)
+                CheckWaiting(signal);
+            m_parked.Clear();
         }
     }
 
@@ -158,7 +168,9 @@ public class PollServiceRequestManager
             PollServiceHttpRequest[] parked;
             lock (m_parkedLock)
             {
-                parked = m_parked.ToArray();
+                parked = m_parked.SelectMany(signal => signal.Waiting).ToArray();
+                foreach (PollServiceSignal signal in m_parked)
+                    signal.Waiting.Clear();
                 m_parked.Clear();
             }
             foreach (PollServiceHttpRequest req in parked)
@@ -209,14 +221,8 @@ public class PollServiceRequestManager
             {
                 try
                 {
-                    XtLog.PendingEvents?.Clear();
                     Hashtable responsedata = req.PollServiceArgs.GetEvents(req.RequestID, req.PollServiceArgs.Id);
                     req.DoHTTPGruntWork(responsedata);
-                    if (XtLog.PendingEvents is { Count: > 0 })
-                    {
-                        XtLog.Mark("P12-eq-written", "-", XtLog.PendingAgent, "msg=" + string.Join(",", XtLog.PendingEvents));
-                        XtLog.PendingEvents.Clear();
-                    }
                 }
                 catch { }
             }

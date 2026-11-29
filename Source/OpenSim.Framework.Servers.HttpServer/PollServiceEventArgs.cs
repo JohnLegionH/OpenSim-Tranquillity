@@ -48,6 +48,10 @@ public sealed class PollServiceSignal
     // Set by the request manager when it takes a request that uses this signal.
     internal volatile PollServiceRequestManager Manager;
 
+    // This signal's requests that have nothing to send yet. The list is kept and reused, so that putting a request
+    // back to wait allocates nothing. Only the request manager uses it, under its own lock.
+    internal readonly List<PollServiceHttpRequest> Waiting = new(1);
+
     internal int Count => Volatile.Read(ref m_count);
 
     /// <summary>

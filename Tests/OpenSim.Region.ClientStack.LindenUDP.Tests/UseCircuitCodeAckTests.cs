@@ -73,14 +73,14 @@ public class UseCircuitCodeAckTests : OpenSimTestCase
     }
 
     private void UseCircuitCode(uint sequence, IPEndPoint from, uint? code = null, UUID? session = null,
-        bool resent = false)
+        bool resent = false, UUID? agent = null)
     {
         UseCircuitCodePacket packet = new()
         {
             CircuitCode = new UseCircuitCodePacket.CircuitCodeBlock
             {
                 Code = code ?? Circuit,
-                ID = m_circuit.AgentID,
+                ID = agent ?? m_circuit.AgentID,
                 SessionID = session ?? m_circuit.SessionID
             }
         };
@@ -155,19 +155,39 @@ public class UseCircuitCodeAckTests : OpenSimTestCase
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ACircuitCodeThatIsNotThisChildCircuits_WaitsForThePeriodicSendAsBefore(bool wrongCode)
+    [InlineData("code")]
+    [InlineData("session")]
+    [InlineData("agent")]
+    public void ACircuitCodeThatIsNotThisChildCircuits_WaitsForThePeriodicSendAsBefore(string wrong)
     {
         LLClientView client = OpenChildCircuit();
 
-        if (wrongCode)
-            UseCircuitCode(9, Viewer, code: Circuit + 1);
-        else
-            UseCircuitCode(9, Viewer, session: UUID.Random());
+        UseCircuitCode(9, Viewer,
+            code: wrong == "code" ? Circuit + 1 : null,
+            session: wrong == "session" ? UUID.Random() : null,
+            agent: wrong == "agent" ? UUID.Random() : null);
 
         Assert.Empty(ImmediateAcks());
         Assert.Equal(1, client.UDPClient.PendingAcks.Count);
+    }
+
+    [Fact]
+    public void ARepeatOnARootAgentsCircuit_WaitsForThePeriodicSendAsBefore()
+    {
+        LLClientView client = OpenChildCircuit();
+        ScenePresence presence = m_scene.GetScenePresence(m_circuit.AgentID);
+        // A real arrival sends on a socket this test server never opens; the rule reads only this flag.
+        System.Reflection.PropertyInfo? childFlag = typeof(ScenePresence).GetProperty(nameof(ScenePresence.IsChildAgent));
+        Assert.NotNull(childFlag);
+        childFlag.SetValue(presence, false);
+        Assert.False(presence.IsChildAgent);
+        m_udp.PacketsSent.Clear();
+        int queued = client.UDPClient.PendingAcks.Count;
+
+        UseCircuitCode(13, Viewer);
+
+        Assert.DoesNotContain(13u, ImmediateAcks());
+        Assert.Equal(queued + 1, client.UDPClient.PendingAcks.Count);
     }
 
     [Fact]
