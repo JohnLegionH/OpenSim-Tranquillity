@@ -48,7 +48,7 @@ jobs:
     - name: Trace
       continue-on-error: true
       run: |
-        KFD2_OUT=$GITHUB_WORKSPACE/kfd/probe.tsv dotnet test Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Prim.Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Prim.Tests.csproj --configuration Release --no-build --filter "FullyQualifiedName~SleepThresholdProbe" --logger "trx;LogFilePrefix=results" --results-directory kfd/TestResults --logger "console;verbosity=detailed" > kfd/test.txt 2>&1
+        KFD2_THRESHOLDS=0.042,0.047,0.055,0.07,0.08,0.1 KFD2_OUT=$GITHUB_WORKSPACE/kfd/probe.tsv dotnet test Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Prim.Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Prim.Tests.csproj --configuration Release --no-build --filter "FullyQualifiedName~SleepThresholdProbe" --logger "trx;LogFilePrefix=results" --results-directory kfd/TestResults --logger "console;verbosity=detailed" > kfd/test.txt 2>&1
         grep -E "KFD2|Passed|Failed|Total" kfd/test.txt
 
     - name: Upload
