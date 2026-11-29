@@ -219,6 +219,32 @@ public class AvatarArrivalHoldTests
         finally { scene.Dispose(); }
     }
 
+    // An avatar that arrives slower than its key asks for is still picking up speed when the key is let go: the wait,
+    // which the key ended, must not come back and hold what is left of the arrival velocity.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_key_that_asks_for_another_speed_ends_the_wait_too(bool flying)
+    {
+        double speed = SteadySpeed(flying);
+        JoltScene scene = NewScene();
+        try
+        {
+            JoltCharacter av = NewAvatar(scene, flying);
+            for (int i = 0; i < 20; i++)
+                Advance(scene, av);   // on the ground, where the arrival velocity fades
+            av.SetArrivalMomentum(new Vector3((float)speed * 0.5f, 0f, 0f), 0.35f);
+            av.TargetVelocity = new Vector3(Request, 0f, 0f);
+            double keyed = Advance(scene, av);
+            av.TargetVelocity = Vector3.Zero;
+            Advance(scene, av);
+            double next = Advance(scene, av);
+            Say($"HOLD key at another speed then release, flying {flying}: two steps after the release {F(next)} m/s of {F(keyed)} m/s");
+            Assert.True(next < keyed * 0.85, $"it still ran at {F(next)} m/s of {F(keyed)} m/s two steps after the release");
+        }
+        finally { scene.Dispose(); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
