@@ -1,24 +1,22 @@
 name: dotnet console app build
 
+# Diagnostic branch only: builds the Jolt test project and runs the T2 statistics probes on several runners.
 on:
   push:
     branches:
-      - develop
-      - master
-      - 'release/*'
-
-  pull_request:
-    branches: 
-      - develop
       - 'release/*'
 
 jobs:
-  build:
+  trace:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5, 6]
 
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4 
+      uses: actions/checkout@v4
       with:
         fetch-depth: 0
 
@@ -29,45 +27,36 @@ jobs:
 
     - name: Activate Nerdbank.GitVersioning
       uses: dotnet/nbgv@v0.4.1
-      id: nbgv # Instantiates environment arrays (e.g., \$NBGV_NuGetPackageVersion)
+      id: nbgv
 
-    - name: Restore dependencies
+    - name: Runner CPU
+      run: |
+        mkdir -p kfc
+        lscpu > kfc/cpu.txt
+        cat kfc/cpu.txt | head -20
+
+    - name: Restore
       env:
         GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-      run: dotnet restore ./Tranquillity.sln
+      run: dotnet restore Tests/OpenSim.Region.PhysicsModules.Jolt.Tests/OpenSim.Region.PhysicsModules.Jolt.Tests.csproj
 
     - name: Build
       env:
         GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-      run: dotnet build ./Tranquillity.sln --configuration Release --no-restore
+      run: dotnet build Tests/OpenSim.Region.PhysicsModules.Jolt.Tests/OpenSim.Region.PhysicsModules.Jolt.Tests.csproj --configuration Release --no-restore -p:TreatWarningsAsErrors=false
 
-    # Every test project in the solution runs. The job fails on a test that fails and is not in
-    # Tests/known-failures.txt, or on a test project that produced no results (a crashed test host);
-    # known failures that pass are listed so the file can be trimmed. See Tests/README-CI.md.
-    - name: Test
+    - name: Trace
       continue-on-error: true
       env:
         RUN_KNOWN_FAILURES: '1'
-      run: >
-        dotnet test ./Tranquillity.sln --configuration Release --no-build
-        --logger "trx;LogFilePrefix=results" --results-directory TestResults
-        --blame-hang --blame-hang-timeout 15m
+      run: |
+        export KFC_OUT=$GITHUB_WORKSPACE/kfc/kfc-probe.txt KFC_N=180 KFC_NB=120
+        dotnet test Tests/OpenSim.Region.PhysicsModules.Jolt.Tests/OpenSim.Region.PhysicsModules.Jolt.Tests.csproj --configuration Release --no-build --filter "FullyQualifiedName~PhysxSpikeTests.Kfc_" --logger "trx;LogFilePrefix=results" --results-directory kfc/TestResults --logger "console;verbosity=normal"
 
-    - name: Compare with known failures
-      run: python3 tools/check-test-results.py TestResults Tests/known-failures.txt Tranquillity.sln
-
-    - name: Upload test results
+    - name: Upload
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: test-results
-        path: TestResults
-        retention-days: 14
-
-#   Conditional Execution: Triggers deployment pipelines strictly for production code signatures
-#    - name: Publish Production Release
-#      if: github.ref == 'refs/heads/master'
-#      run: |
-#        echo "Deploying version \${{ steps.nbgv.outputs.SimpleVersion }} to Production Env!"
-#        # Insert target dotnet nuget push or server staging scripts here
-#        #
+        name: kfc-${{ matrix.job }}
+        path: kfc
+        retention-days: 7
