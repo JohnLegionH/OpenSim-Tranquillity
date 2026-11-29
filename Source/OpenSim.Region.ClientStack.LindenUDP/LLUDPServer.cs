@@ -984,9 +984,9 @@ public class LLUDPServer : OpenSimUDPBase
         Utils.UIntToBytes(udpClient.NeedAcks.Oldest(), data, 8);
 
         buf.DataLength = 12;
-        SendUDPPacket(udpClient, buf, ThrottleOutPacketType.Unknown);
-
+        // Taken before the send: a reply handled on another thread must not be timed from the ping before this one
         udpClient.m_lastStartpingTimeMS = Util.GetTimeStampMS();
+        SendUDPPacket(udpClient, buf, ThrottleOutPacketType.Unknown);
     }
 
     static private readonly byte[] CompletePingCheckHeader = new byte[] {
