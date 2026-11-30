@@ -3234,6 +3234,23 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 return TryResolve(body, out JoltBodyRecord rec, out BodyID _) ? rec.Contacts.Count : 0;
         }
 
+        /// <summary>Tests only: the contact points the vehicle turn rule holds for a body, as the solve would place them
+        /// now, in the body's own frame about its centre of mass; empty for an unknown handle.</summary>
+        internal List<Vector3> SharedTurnPointsForTest(BodyId body)
+        {
+            var points = new List<Vector3>();
+            lock (_simLock)
+            {
+                if (!TryResolve(body, out JoltBodyRecord rec, out BodyID jid))
+                    return points;
+                Vector3 com = ToVec(_bodyInterface.GetCenterOfMassPosition(jid));
+                Quaternion rot = _bodyInterface.GetRotation(jid);
+                foreach (Vector3 p in rec.Contacts.AllPoints())
+                    points.Add(Vector3.Transform(p - com, Quaternion.Conjugate(rot)));
+            }
+            return points;
+        }
+
         // The engine reports no contact for a body asleep, which has not moved since it last touched what it rests on, so
         // a sleeping body keeps the state it went to sleep with: touching if it touched in the last step it was awake.
         public bool BodyHadContact(BodyId body)
@@ -5935,6 +5952,18 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
         /// <summary>Manifolds held: this collision step's and the step before's.</summary>
         public int Count { get { lock (this) return _current.Count + _previous.Count; } }
+
+        /// <summary>Tests only: every point held, the step before's and this step's.</summary>
+        internal List<Vector3> AllPoints()
+        {
+            var all = new List<Vector3>();
+            lock (this)
+                foreach (List<Entry> list in new[] { _previous, _current })
+                    foreach (Entry e in list)
+                        for (int c = 0; c < e.Count; c++)
+                            all.Add(e.Point(c));
+            return all;
+        }
 
         /// <summary>Forgets every manifold.</summary>
         public void Clear()
