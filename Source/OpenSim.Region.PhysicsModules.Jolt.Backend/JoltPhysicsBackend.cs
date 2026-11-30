@@ -1383,6 +1383,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         {
             CombineMaterials(in body1, in body2, in manifold, ref settings);
             PushContact(in body1, in body2, in manifold, in settings, ContactPhase.Begin);
+            ManifoldSeenForTests?.Invoke(new ManifoldSeen(Volatile.Read(ref _contactStep), body1.ID.ID, body1.IsDynamic,
+                                                          body2.ID.ID, body2.IsDynamic, manifold.PointCount));
         }
 
         private void HandleContactPersisted(
@@ -1391,7 +1393,17 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         {
             CombineMaterials(in body1, in body2, in manifold, ref settings);
             PushContact(in body1, in body2, in manifold, in settings, ContactPhase.Persist);
+            ManifoldSeenForTests?.Invoke(new ManifoldSeen(Volatile.Read(ref _contactStep), body1.ID.ID, body1.IsDynamic,
+                                                          body2.ID.ID, body2.IsDynamic, manifold.PointCount));
         }
+
+        /// <summary>One contact manifold as the engine reported it in a step: the step's number, both bodies' engine ids and
+        /// whether each is dynamic, and how many contact points it has.</summary>
+        internal readonly record struct ManifoldSeen(long Step, uint Body1, bool Dynamic1, uint Body2, bool Dynamic2, uint Points);
+
+        /// <summary>Tests only (null otherwise): called on the engine's worker threads for every contact manifold added or
+        /// persisted, so a test can count how a body touches what it rests on, step by step. Process-wide.</summary>
+        internal static Action<ManifoldSeen>? ManifoldSeenForTests;
 
         // WORKER-THREAD context, inside the step (which holds _simLock, so no setter changes a record meanwhile). The
         // friction and restitution of the two touching parts, each a linkset child's own where the body is a compound,
