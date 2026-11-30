@@ -20,9 +20,9 @@ jobs:
     - uses: actions/checkout@v4
       with: { fetch-depth: 0, path: fix }
     - uses: actions/checkout@v4
-      with: { fetch-depth: 0, ref: diag/kfg7-old, path: old }
+      with: { fetch-depth: 0, ref: diag/kfg8-old, path: old }
     - uses: actions/checkout@v4
-      with: { fetch-depth: 0, ref: diag/kfg7-port, path: port }
+      with: { fetch-depth: 0, ref: diag/kfg8-p, path: port }
 
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
