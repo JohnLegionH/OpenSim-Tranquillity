@@ -5,6 +5,27 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+/* TurnUnderPerPointFriction and PerPointAxis below are adapted from Jolt Physics,
+ * Jolt/Physics/Collision/EstimateCollisionResponse.cpp v5.5.0, whose notice reads:
+ *
+ * Jolt Physics Library (https://github.com/jrouwe/JoltPhysics)
+ * SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+ * SPDX-License-Identifier: MIT
+ *
+ * Jolt Physics's licence:
+ *
+ * Copyright 2021 Jorrit Rouwe
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ *
+ * Adapted 2026 by Legion Builds: only the per-point solve is kept, and it returns only the turn about the manifold's
+ * normal.
+ */
+
 // Jolt implementation of IPhysicsBackend.
 //
 // ============================ READ THIS FIRST ============================
@@ -1422,7 +1443,168 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             settings.CombinedFriction = Combine(ra.FrictionMin || rb.FrictionMin ? MaterialCombine.Min : _settings.FrictionCombine, f1, f2);
             settings.CombinedRestitution = BounceFromTheSurface(in body1, in body2, ra, rb, in manifold,
                                                                 Combine(_settings.RestitutionCombine, r1, r2));
+            if (ra.SharedTurnFriction || rb.SharedTurnFriction)
+                ShareTurnFriction(in body1, in body2, ra, rb, in manifold, ref settings);
         }
+
+        // WORKER-THREAD context, as CombineMaterials. A vehicle's turn under the friction rule Jolt used up to 5.5.
+        //
+        // Up to Jolt 5.5 each contact point had one friction budget (friction x its normal impulse) for any way the point
+        // slid, so a body that slid and turned at once spent most of it on the slide and was braked little in its turn.
+        // Jolt 5.6 (Docs/APIChanges.md, 20260531; ContactConstraintManager.cpp, SolveVelocityConstraint) gives a manifold
+        // one linear budget at the contacts' centre and a separate, whole twist budget. A vehicle steered while it drives
+        // is then braked in its turn as if it stood still. Vehicle scripts were tuned against the old rule.
+        //
+        // Jolt 5.6 has no setting for the old rule. A contact callback can set the twist friction's target, the relative
+        // angular surface velocity: the twist constraint holds (w1 - w2) . n at that velocity . n, within its budget
+        // (AngularFrictionConstraintPart). So the turn the old rule leaves this manifold at the end of the step is worked
+        // out here, by the per-point solve of Jolt 5.5's EstimateCollisionResponse (TurnUnderPerPointFriction), and given
+        // as the target. The linear surface velocity cancels the target's motion at the friction centre, so the linear
+        // friction is Jolt's. A single-point contact has no twist friction in 5.6 and is left alone, as is a body that is
+        // not turning.
+        private void ShareTurnFriction(in Body body1, in Body body2, JoltBodyRecord ra, JoltBodyRecord rb, in ContactManifold manifold, ref ContactSettings settings)
+        {
+            uint count = manifold.PointCount;
+            float mu = settings.CombinedFriction;
+            if (count < 2 || count > MaxSharedTurnPoints || mu <= 0f || settings.IsSensor)
+                return;
+            Vector3 n = manifold.WorldSpaceNormal;
+            float spin = Vector3.Dot(body2.GetAngularVelocity() - body1.GetAngularVelocity(), n);
+            if (MathF.Abs(spin) < SharedTurnMinSpin)
+                return;
+
+            float turn = TurnUnderPerPointFriction(in body1, in body2, in manifold, mu, settings.CombinedRestitution,
+                                                   Math.Max(1, _settings.VelocityIterations));
+            Vector3 centre = Vector3.Zero;
+            for (uint i = 0; i < count; i++)
+                centre += 0.5f * (manifold.GetWorldSpaceContactPointOn1(i) + manifold.GetWorldSpaceContactPointOn2(i));
+            centre /= count;
+
+            Vector3 surfaceSpin = -turn * n;               // the constraint holds (w1 - w2) . n at this
+            settings.RelativeAngularSurfaceVelocity = surfaceSpin;
+            settings.RelativeLinearSurfaceVelocity = -Vector3.Cross(surfaceSpin, centre - body1.CenterOfMassPosition);
+        }
+
+        // Adapted from Jolt Physics, Jolt/Physics/Collision/EstimateCollisionResponse.cpp v5.5.0 (MIT; its notice and
+        // licence are at the top of this file).
+        // The per-point solve of Jolt 5.5's EstimateCollisionResponse, run on the two bodies' velocities as the callback sees them: each point's normal impulse and its friction,
+        // clamped to a circle of friction x that point's normal impulse, solved together for the given iterations. Returns
+        // only the relative turn about the normal it leaves, (w2 - w1) . n.
+        private float TurnUnderPerPointFriction(in Body body1, in Body body2, in ContactManifold manifold, float friction,
+                                                float restitution, int iterations)
+        {
+            int count = (int)manifold.PointCount;
+            Vector3 n = manifold.WorldSpaceNormal;
+            Vector3 t1 = Perpendicular(n), t2 = Vector3.Cross(n, t1);
+            Vector3 v1 = body1.IsStatic ? Vector3.Zero : body1.GetLinearVelocity(), w1 = body1.IsStatic ? Vector3.Zero : body1.GetAngularVelocity();
+            Vector3 v2 = body2.IsStatic ? Vector3.Zero : body2.GetLinearVelocity(), w2 = body2.IsStatic ? Vector3.Zero : body2.GetAngularVelocity();
+            float m1 = InverseMass(in body1), m2 = InverseMass(in body2);
+            Vector3 com1 = body1.CenterOfMassPosition, com2 = body2.CenterOfMassPosition;
+
+            Span<PerPointAxis> axes = stackalloc PerPointAxis[3 * MaxSharedTurnPoints];
+            Span<float> normal = stackalloc float[MaxSharedTurnPoints];
+            Span<float> f1 = stackalloc float[MaxSharedTurnPoints];
+            Span<float> f2 = stackalloc float[MaxSharedTurnPoints];
+            for (int c = 0; c < count; c++)
+            {
+                Vector3 p = 0.5f * (manifold.GetWorldSpaceContactPointOn1((uint)c) + manifold.GetWorldSpaceContactPointOn2((uint)c));
+                Vector3 r1 = p - com1, r2 = p - com2;
+                axes[3 * c] = PerPointAxis.Make(in body1, in body2, r1, r2, n, m1, m2);
+                if (restitution > 0f)
+                {
+                    float vn = Vector3.Dot(v2 + Vector3.Cross(w2, r2) - v1 - Vector3.Cross(w1, r1), n);
+                    if (vn < -MinVelocityForRestitution)
+                        axes[3 * c].Bias = restitution * vn;
+                }
+                axes[3 * c + 1] = PerPointAxis.Make(in body1, in body2, r1, r2, t1, m1, m2);
+                axes[3 * c + 2] = PerPointAxis.Make(in body1, in body2, r1, r2, t2, m1, m2);
+                normal[c] = f1[c] = f2[c] = 0f;
+            }
+
+            for (int it = 0; it < iterations; it++)
+            {
+                if (it > 0)                // the first iteration has no normal impulse yet, so no friction (as in Jolt's)
+                    for (int c = 0; c < count; c++)
+                    {
+                        float l1 = f1[c] + axes[3 * c + 1].Lambda(t1, v1, w1, v2, w2);
+                        float l2 = f2[c] + axes[3 * c + 2].Lambda(t2, v1, w1, v2, w2);
+                        float max = friction * normal[c];
+                        float sq = l1 * l1 + l2 * l2;
+                        if (sq > max * max)
+                        {
+                            float scale = max / MathF.Sqrt(sq);
+                            l1 *= scale;
+                            l2 *= scale;
+                        }
+                        axes[3 * c + 1].Apply(t1, m1, m2, l1 - f1[c], ref v1, ref w1, ref v2, ref w2);
+                        axes[3 * c + 2].Apply(t2, m1, m2, l2 - f2[c], ref v1, ref w1, ref v2, ref w2);
+                        f1[c] = l1;
+                        f2[c] = l2;
+                    }
+                for (int c = 0; c < count; c++)
+                {
+                    float total = MathF.Max(0f, normal[c] + axes[3 * c].Lambda(n, v1, w1, v2, w2));
+                    axes[3 * c].Apply(n, m1, m2, total - normal[c], ref v1, ref w1, ref v2, ref w2);
+                    normal[c] = total;
+                }
+            }
+            return Vector3.Dot(w2 - w1, n);
+        }
+
+        // One axis of a contact point, as EstimateCollisionResponse.cpp v5.5.0 sets it up (after Jolt's AxisConstraintPart).
+        private struct PerPointAxis
+        {
+            public Vector3 R1xAxis, R2xAxis, InvI1R1xAxis, InvI2R2xAxis;
+            public float EffectiveMass, Bias;
+
+            public static PerPointAxis Make(in Body body1, in Body body2, Vector3 r1, Vector3 r2, Vector3 axis, float m1, float m2)
+            {
+                var a = new PerPointAxis { R1xAxis = Vector3.Cross(r1, axis), R2xAxis = Vector3.Cross(r2, axis) };
+                a.InvI1R1xAxis = InverseInertiaTimes(in body1, a.R1xAxis);
+                a.InvI2R2xAxis = InverseInertiaTimes(in body2, a.R2xAxis);
+                a.EffectiveMass = 1f / (m1 + Vector3.Dot(a.InvI1R1xAxis, a.R1xAxis) + m2 + Vector3.Dot(a.InvI2R2xAxis, a.R2xAxis));
+                return a;
+            }
+
+            public readonly float Lambda(Vector3 axis, Vector3 v1, Vector3 w1, Vector3 v2, Vector3 w2)
+                => EffectiveMass * (Vector3.Dot(axis, v1 - v2) + Vector3.Dot(R1xAxis, w1) - Vector3.Dot(R2xAxis, w2) - Bias);
+
+            public readonly void Apply(Vector3 axis, float m1, float m2, float lambda, ref Vector3 v1, ref Vector3 w1, ref Vector3 v2, ref Vector3 w2)
+            {
+                v1 -= lambda * m1 * axis;
+                w1 -= lambda * InvI1R1xAxis;
+                v2 += lambda * m2 * axis;
+                w2 += lambda * InvI2R2xAxis;
+            }
+        }
+
+        // Jolt's Vec3::GetNormalizedPerpendicular.
+        private static Vector3 Perpendicular(Vector3 v)
+            => MathF.Abs(v.X) > MathF.Abs(v.Y)
+                ? new Vector3(v.Z, 0f, -v.X) / MathF.Sqrt(v.X * v.X + v.Z * v.Z)
+                : new Vector3(0f, v.Z, -v.Y) / MathF.Sqrt(v.Y * v.Y + v.Z * v.Z);
+
+        // A dynamic body's world inverse inertia times a vector (0 for a static or kinematic body).
+        private static Vector3 InverseInertiaTimes(in Body body, Vector3 v)
+        {
+            if (!body.IsDynamic)
+                return Vector3.Zero;
+            MotionProperties motion = body.MotionProperties;
+            Quaternion q = body.Rotation * motion.InertiaRotation;
+            Vector3 local = Vector3.Transform(v, Quaternion.Conjugate(q));
+            return Vector3.Transform(motion.InverseInertiaDiagonal * local, q);
+        }
+
+        private static float InverseMass(in Body body) => body.IsDynamic ? body.MotionProperties.InverseMassUnchecked : 0f;
+
+        // Jolt's narrow phase prunes a manifold to at most 4 points before the contact callbacks see it (PhysicsSystem.cpp,
+        // "Prune if we have more than 4 points"; ContactConstraintManager.h, MaxContactPoints), so the solve's working space
+        // is fixed at 4 points whatever the vehicle touches. A continuous-collision hit (a LinearCast body) reaches the
+        // callbacks unpruned (PhysicsSystem.cpp, the CCD contact's ManifoldBetweenTwoFaces); one of more than 4 points is
+        // left to Jolt's rule.
+        private const int MaxSharedTurnPoints = 4;
+        // Below this a turn is taken as none (rad/s).
+        private const float SharedTurnMinSpin = 1e-6f;
 
         /// <summary>The value two surfaces' <paramref name="a"/> and <paramref name="b"/> give a contact under <paramref name="rule"/>.</summary>
         internal static float Combine(MaterialCombine rule, float a, float b) => rule switch
@@ -2634,6 +2816,16 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 if (_disposed) return;
                 if (TryResolve(body, out JoltBodyRecord rec, out BodyID _))
                     rec.FrictionMin = min;
+            }
+        }
+
+        public void SetBodySharedTurnFriction(BodyId body, bool shared)
+        {
+            lock (_simLock)
+            {
+                if (_disposed) return;
+                if (TryResolve(body, out JoltBodyRecord rec, out BodyID _))
+                    rec.SharedTurnFriction = shared;
             }
         }
 
@@ -5483,6 +5675,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public float[]? PartFriction;     // a compound's per-child values, in its child order (SetBodyPartMaterial); null = the body's
         public float[]? PartRestitution;
         public bool FrictionMin;          // SetBodyFrictionMin: this body's contacts combine friction with the smaller value
+        public bool SharedTurnFriction;   // SetBodySharedTurnFriction: this body's turn is braked by the per-point rule of Jolt 5.5
         public float GravityFactor;       // the body's gravity factor as last set (SetBodyGravityFactor); the bounce correction reads it
         public bool Awake;                // the engine had the body awake at the end of the last step (IsBodyAwake)
         public ContinuousCollision Ccd;   // SetBodyContinuousCollision; Off for a static body
