@@ -95,8 +95,8 @@ public class SharedTurnFrictionListenerTests
         Step(t.B);   // and the region steps on without it
     }
 
-    // The rule keeps the vehicle's contact points of the collision step before, in world space. A body moved by a
-    // transform (a script's llSetPos, a border crossing) is no longer where those points are.
+    // The rule keeps the vehicle's contact points of the collision step before. A body moved by a transform (a script's
+    // llSetPos, a border crossing) no longer touches what those points touched.
     [Fact]
     public void SetBodyTransform_UnderTheRule_ForgetsTheContactsRecordedWhereTheBodyWas()
     {

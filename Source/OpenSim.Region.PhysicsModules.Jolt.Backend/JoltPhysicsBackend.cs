@@ -1498,7 +1498,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             long step = Volatile.Read(ref _collisionStep);
             uint other = vehicleIs2 ? body1.ID.ID : body2.ID.ID;
             ulong key = ContactKey(manifold.SubShapeID1.Value, manifold.SubShapeID2.Value, other);
-            vehicle.Contacts.Add(step, key, other, in manifold, outward);
+            // The vehicle's ground contacts travel with it, so they are held in its own frame (VehicleContactSet).
+            Vector3 vehicleCom = vehicleIs2 ? body2.CenterOfMassPosition : body1.CenterOfMassPosition;
+            Quaternion vehicleRot = vehicleIs2 ? body2.Rotation : body1.Rotation;
+            vehicle.Contacts.Add(step, key, other, in manifold, outward, vehicleCom, vehicleRot);
             if (count < 2)
                 return;
             float spin = Vector3.Dot(body2.GetAngularVelocity() - body1.GetAngularVelocity(), n);
@@ -1507,7 +1510,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
             Span<Vector3> otherP = stackalloc Vector3[VehicleContactSet.MaxPoints];
             Span<Vector3> otherN = stackalloc Vector3[VehicleContactSet.MaxPoints];
-            int others = vehicle.Contacts.ReadOthers(step, key, other, otherP, otherN);
+            int others = vehicle.Contacts.ReadOthers(step, key, other, vehicleCom, vehicleRot, otherP, otherN);
             if (!vehicleIs2)
                 for (int i = 0; i < others; i++)
                     otherN[i] = -otherN[i];
@@ -1646,8 +1649,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
         private static float InverseMass(in Body body) => body.IsDynamic ? body.MotionProperties.InverseMassUnchecked : 0f;
 
-        // Jolt's ContactPoints holds at most 64 points (ContactManifold.h, StaticArray<Vec3, 64>).
-        private const int MaxSharedTurnPoints = 64;
+        // Jolt prunes a manifold to at most 4 points before the contact callbacks see it (PhysicsSystem.cpp, "Prune if we
+        // have more than 4 points"; ContactConstraintManager.h, MaxContactPoints), so the solve's working space is fixed at
+        // that many of the manifold's own points plus VehicleContactSet.MaxPoints others, whatever the vehicle touches.
+        private const int MaxSharedTurnPoints = 4;
 
         // Which two parts touch in a manifold: both sub-shape ids and the other body's engine id.
         private static ulong ContactKey(uint subShape1, uint subShape2, uint otherBody)
@@ -3232,6 +3237,19 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         {
             lock (_simLock)
                 return TryResolve(body, out JoltBodyRecord rec, out BodyID _) ? rec.Contacts.Count : 0;
+        }
+
+        /// <summary>Tests only: the contact points the vehicle turn rule holds for a body, as the solve would place them
+        /// now, in the body's own frame about its centre of mass; empty for an unknown handle.</summary>
+        internal List<Vector3> SharedTurnPointsForTest(BodyId body)
+        {
+            var points = new List<Vector3>();
+            lock (_simLock)
+            {
+                if (TryResolve(body, out JoltBodyRecord rec, out BodyID _))
+                    points.AddRange(rec.Contacts.AllPoints());   // held in the body's frame
+            }
+            return points;
         }
 
         // The engine reports no contact for a body asleep, which has not moved since it last touched what it rests on, so
@@ -5918,12 +5936,18 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             _currentStep = step;
         }
 
-        public void Add(long step, ulong key, uint other, in ContactManifold manifold, Vector3 normal)
+        /// <summary>Records a manifold. Its points are held in the vehicle's frame (about its centre of mass
+        /// <paramref name="com"/>, turned by <paramref name="rotation"/>, as Jolt has the vehicle for this collision step):
+        /// they are the vehicle's corners and underside, and travel with it, so a reader in the next collision step places
+        /// them where they are on the vehicle then, not where they were in the world. The normal is the ground's, kept in
+        /// world space.</summary>
+        public void Add(long step, ulong key, uint other, in ContactManifold manifold, Vector3 normal, Vector3 com, Quaternion rotation)
         {
             var e = new Entry { Key = key, Other = other, Normal = normal, Count = (int)Math.Min(manifold.PointCount, (uint)PointsPerManifold) };
+            Quaternion toLocal = Quaternion.Conjugate(rotation);
             for (int c = 0; c < e.Count; c++)
             {
-                Vector3 p = 0.5f * (manifold.GetWorldSpaceContactPointOn1((uint)c) + manifold.GetWorldSpaceContactPointOn2((uint)c));
+                Vector3 p = Vector3.Transform(0.5f * (manifold.GetWorldSpaceContactPointOn1((uint)c) + manifold.GetWorldSpaceContactPointOn2((uint)c)) - com, toLocal);
                 switch (c) { case 0: e.P0 = p; break; case 1: e.P1 = p; break; case 2: e.P2 = p; break; default: e.P3 = p; break; }
             }
             lock (this)
@@ -5935,6 +5959,18 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
         /// <summary>Manifolds held: this collision step's and the step before's.</summary>
         public int Count { get { lock (this) return _current.Count + _previous.Count; } }
+
+        /// <summary>Tests only: every point held, the step before's and this step's, in the vehicle's frame.</summary>
+        internal List<Vector3> AllPoints()
+        {
+            var all = new List<Vector3>();
+            lock (this)
+                foreach (List<Entry> list in new[] { _previous, _current })
+                    foreach (Entry e in list)
+                        for (int c = 0; c < e.Count; c++)
+                            all.Add(e.Point(c));
+            return all;
+        }
 
         /// <summary>Forgets every manifold.</summary>
         public void Clear()
@@ -5951,8 +5987,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// <see cref="MaxPoints"/>: first those of the step before, in key order, without the ones with
         /// <paramref name="other"/> that collision step <paramref name="step"/> has reported again; then those with
         /// <paramref name="other"/> reported in this step so far, in the order reported. Returns how many were
-        /// copied.</summary>
-        public int ReadOthers(long step, ulong key, uint other, Span<Vector3> points, Span<Vector3> normals)
+        /// copied. The points are placed in world space where they are on the vehicle now, at centre of mass
+        /// <paramref name="com"/> turned by <paramref name="rotation"/>.</summary>
+        public int ReadOthers(long step, ulong key, uint other, Vector3 com, Quaternion rotation, Span<Vector3> points, Span<Vector3> normals)
         {
             lock (this)
             {
@@ -5962,11 +5999,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 {
                     if (e.Key == key || e.Other == other && ReportedNow(e.Key, other))
                         continue;
-                    n = Copy(e, n, points, normals);
+                    n = Copy(e, n, com, rotation, points, normals);
                 }
                 foreach (Entry e in _current)
                     if (e.Other == other && e.Key != key)
-                        n = Copy(e, n, points, normals);
+                        n = Copy(e, n, com, rotation, points, normals);
                 return n;
             }
         }
@@ -5979,11 +6016,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             return false;
         }
 
-        private static int Copy(in Entry e, int n, Span<Vector3> points, Span<Vector3> normals)
+        private static int Copy(in Entry e, int n, Vector3 com, Quaternion rotation, Span<Vector3> points, Span<Vector3> normals)
         {
             for (int c = 0; c < e.Count && n < points.Length; c++, n++)
             {
-                points[n] = e.Point(c);
+                points[n] = com + Vector3.Transform(e.Point(c), rotation);
                 normals[n] = e.Normal;
             }
             return n;
