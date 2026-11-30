@@ -1,73 +1,66 @@
 name: dotnet console app build
 
+# Diagnostic branch only, never for merge: the car turn scenarios on Jolt 5.5 (the last commit before the 5.6
+# update, with a test hook) and on this branch, on the same runner, with the runner's CPU printed.
 on:
   push:
     branches:
-      - develop
-      - master
-      - 'release/*'
-
-  pull_request:
-    branches: 
-      - develop
       - 'release/*'
 
 jobs:
-  build:
+  turn:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
-    - name: Checkout Repository
-      uses: actions/checkout@v4 
+    - name: Checkout this branch
+      uses: actions/checkout@v4
       with:
         fetch-depth: 0
+        path: fix
+
+    - name: Checkout the Jolt 5.5 base
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        ref: diag/kfg6-old
+        path: old
 
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: '10.0.x'
 
-    - name: Activate Nerdbank.GitVersioning
-      uses: dotnet/nbgv@v0.4.1
-      id: nbgv # Instantiates environment arrays (e.g., \$NBGV_NuGetPackageVersion)
+    - name: Runner CPU
+      run: |
+        mkdir -p kfd
+        lscpu > kfd/cpu.txt
+        grep -E 'Model name|Vendor ID|^CPU\(s\)' kfd/cpu.txt
+        git -C fix log -1 --format='fix %H' >> kfd/cpu.txt
+        git -C old log -1 --format='old %H' >> kfd/cpu.txt
 
-    - name: Restore dependencies
-      env:
-        GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-      run: dotnet restore ./Tranquillity.sln
-
-    - name: Build
-      env:
-        GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-      run: dotnet build ./Tranquillity.sln --configuration Release --no-restore
-
-    # Every test project in the solution runs. The job fails on a test that fails and is not in
-    # Tests/known-failures.txt, or on a test project that produced no results (a crashed test host);
-    # known failures that pass are listed so the file can be trimmed. See Tests/README-CI.md.
-    - name: Test
+    - name: Build and run
       continue-on-error: true
       env:
-        RUN_KNOWN_FAILURES: '1'
-      run: >
-        dotnet test ./Tranquillity.sln --configuration Release --no-build
-        --logger "trx;LogFilePrefix=results" --results-directory TestResults
-        --blame-hang --blame-hang-timeout 15m
+        GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+      run: |
+        for t in old fix; do
+          p=$t/Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Vehicle.Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Vehicle.Tests.csproj
+          dotnet restore $p > kfd/$t-build.txt 2>&1
+          dotnet build $p --configuration Release --no-restore >> kfd/$t-build.txt 2>&1 || { echo "$t build failed"; tail -30 kfd/$t-build.txt; continue; }
+          dotnet test $p --configuration Release --no-build --filter "FullyQualifiedName~VehicleTurnFrictionTests" --logger "console;verbosity=detailed" > kfd/$t-test.txt 2>&1
+          echo "== $t"
+          grep -E '^ *(carturn|mouselook|corner) ' kfd/$t-test.txt | sort -u
+          grep -E 'Total tests|Passed:|Failed:' kfd/$t-test.txt | tail -3
+        done
 
-    - name: Compare with known failures
-      run: python3 tools/check-test-results.py TestResults Tests/known-failures.txt Tranquillity.sln
-
-    - name: Upload test results
+    - name: Upload
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: test-results
-        path: TestResults
-        retention-days: 14
-
-#   Conditional Execution: Triggers deployment pipelines strictly for production code signatures
-#    - name: Publish Production Release
-#      if: github.ref == 'refs/heads/master'
-#      run: |
-#        echo "Deploying version \${{ steps.nbgv.outputs.SimpleVersion }} to Production Env!"
-#        # Insert target dotnet nuget push or server staging scripts here
-#        #
+        name: kfg6-${{ matrix.job }}
+        path: kfd
+        retention-days: 7
