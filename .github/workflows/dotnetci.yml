@@ -46,6 +46,7 @@ jobs:
       continue-on-error: true
       env:
         GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+      shell: bash {0}
       run: |
         for t in old fix; do
           p=$t/Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Vehicle.Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Vehicle.Tests.csproj
