@@ -1649,9 +1649,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
         private static float InverseMass(in Body body) => body.IsDynamic ? body.MotionProperties.InverseMassUnchecked : 0f;
 
-        // Jolt prunes a manifold to at most 4 points before the contact callbacks see it (PhysicsSystem.cpp, "Prune if we
-        // have more than 4 points"; ContactConstraintManager.h, MaxContactPoints), so the solve's working space is fixed at
-        // that many of the manifold's own points plus VehicleContactSet.MaxPoints others, whatever the vehicle touches.
+        // Jolt's narrow phase prunes a manifold to at most 4 points before the contact callbacks see it (PhysicsSystem.cpp,
+        // "Prune if we have more than 4 points"; ContactConstraintManager.h, MaxContactPoints), so the solve's working space
+        // is fixed at that many of the manifold's own points plus VehicleContactSet.MaxPoints others, whatever the vehicle
+        // touches. A continuous-collision hit (a LinearCast body) reaches the callbacks unpruned (PhysicsSystem.cpp, the
+        // CCD contact's ManifoldBetweenTwoFaces); one of more than 4 points is left to Jolt's rule.
         private const int MaxSharedTurnPoints = 4;
 
         // Which two parts touch in a manifold: both sub-shape ids and the other body's engine id.
@@ -3239,6 +3241,14 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 return TryResolve(body, out JoltBodyRecord rec, out BodyID _) ? rec.Contacts.Count : 0;
         }
 
+        /// <summary>Tests only: how many contact manifolds the vehicle turn rule holds for a body from its latest
+        /// collision step alone; 0 for an unknown handle.</summary>
+        internal int SharedTurnStepContactsForTest(BodyId body)
+        {
+            lock (_simLock)
+                return TryResolve(body, out JoltBodyRecord rec, out BodyID _) ? rec.Contacts.CurrentStepCount : 0;
+        }
+
         /// <summary>Tests only: the contact points the vehicle turn rule holds for a body, as the solve would place them
         /// now, in the body's own frame about its centre of mass; empty for an unknown handle.</summary>
         internal List<Vector3> SharedTurnPointsForTest(BodyId body)
@@ -3246,8 +3256,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             var points = new List<Vector3>();
             lock (_simLock)
             {
-                if (TryResolve(body, out JoltBodyRecord rec, out BodyID _))
-                    points.AddRange(rec.Contacts.AllPoints());   // held in the body's frame
+                if (!TryResolve(body, out JoltBodyRecord rec, out BodyID jid))
+                    return points;
+                Vector3 com = ToVec(_bodyInterface.GetCenterOfMassPosition(jid));
+                Quaternion rot = _bodyInterface.GetRotation(jid);
+                foreach (Vector3 p in rec.Contacts.AllPoints(com, rot))     // placed by the solve's own read
+                    points.Add(Vector3.Transform(p - com, Quaternion.Conjugate(rot)));
             }
             return points;
         }
@@ -5960,17 +5974,23 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         /// <summary>Manifolds held: this collision step's and the step before's.</summary>
         public int Count { get { lock (this) return _current.Count + _previous.Count; } }
 
-        /// <summary>Tests only: every point held, the step before's and this step's, in the vehicle's frame.</summary>
-        internal List<Vector3> AllPoints()
+        /// <summary>Tests only: every point held, the step before's and this step's, placed in world space by the same
+        /// read the solve uses, for a vehicle at centre of mass <paramref name="com"/> turned by
+        /// <paramref name="rotation"/>.</summary>
+        internal List<Vector3> AllPoints(Vector3 com, Quaternion rotation)
         {
-            var all = new List<Vector3>();
+            var points = new Vector3[2 * MaxPoints * PointsPerManifold];
+            var normals = new Vector3[points.Length];
+            int n = 0;
             lock (this)
                 foreach (List<Entry> list in new[] { _previous, _current })
                     foreach (Entry e in list)
-                        for (int c = 0; c < e.Count; c++)
-                            all.Add(e.Point(c));
-            return all;
+                        n = Copy(e, n, com, rotation, points, normals);
+            return new List<Vector3>(points[..n]);
         }
+
+        /// <summary>Tests only: manifolds held of the latest collision step.</summary>
+        internal int CurrentStepCount { get { lock (this) return _current.Count; } }
 
         /// <summary>Forgets every manifold.</summary>
         public void Clear()

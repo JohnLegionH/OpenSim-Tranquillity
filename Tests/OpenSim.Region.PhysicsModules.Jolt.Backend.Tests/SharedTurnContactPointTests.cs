@@ -63,35 +63,40 @@ public class SharedTurnContactPointTests
         Assert.True(worst <= 0.02f, $"a held contact point lies {worst:0.000} m outside the box's footprint in its own frame");
     }
 
-    // A box under the rule slides and turns over a bumpy triangle mesh, touching many triangles at once, so it holds more
-    // manifolds in a collision step than it keeps for the next (VehicleContactSet.MaxManifolds). The solve's working
-    // space is fixed in size (Jolt hands a callback at most 4 points a manifold, ContactConstraintManager.h
-    // MaxContactPoints, and the rule reads at most VehicleContactSet.MaxPoints others), so however many contacts the
-    // vehicle has, the region steps on and the box stays finite and on the mesh.
+    // A box under the rule slides and turns over a triangle mesh of tilted tiles, touching many triangles at once, so it
+    // holds more manifolds in one collision step than it keeps for the next (VehicleContactSet.MaxManifolds). The solve's
+    // working space is fixed in size (Jolt's narrow phase hands a callback at most 4 points a manifold,
+    // ContactConstraintManager.h MaxContactPoints, and the rule reads at most VehicleContactSet.MaxPoints others), so
+    // however many contacts the vehicle has, the region steps on and the box stays finite and on the mesh.
     [Fact]
     public void Step_UnderTheRule_OnAMeshWithManyContacts_StepsOnWithABoundedSolve()
     {
         using var t = new JoltTestBackend(SettingsWith(2));
-        const int cells = 48;
-        const float cell = 0.25f;
-        var vertices = new Vector3[(cells + 1) * (cells + 1)];
-        for (int i = 0; i <= cells; i++)
-            for (int j = 0; j <= cells; j++)
-                vertices[i * (cells + 1) + j] = new Vector3(i * cell, j * cell, 0.03f * ((i * 7 + j * 13) % 3));
-        var indices = new int[cells * cells * 6];
-        int k = 0;
-        for (int i = 0; i < cells; i++)
-            for (int j = 0; j < cells; j++)
+        // Square tiles of 0.25 m, each tilted 15 degrees towards one of 12 directions, their high edges all at height 0. A
+        // box resting on them touches many tiles at once, and tiles of different directions have normals more than 5
+        // degrees apart, which Jolt does not merge into one manifold (PhysicsSettings.mContactNormalCosMaxDeltaRotation).
+        const int tiles = 40;
+        const float size = 0.25f, half = size / 2f;
+        float slope = MathF.Tan(15f * MathF.PI / 180f);
+        var vertices = new Vector3[tiles * tiles * 4];
+        var indices = new int[tiles * tiles * 6];
+        int v = 0, k = 0;
+        for (int i = 0; i < tiles; i++)
+            for (int j = 0; j < tiles; j++)
             {
-                int a = i * (cells + 1) + j, b = a + cells + 1;
-                indices[k++] = a; indices[k++] = b; indices[k++] = a + 1;
-                indices[k++] = a + 1; indices[k++] = b; indices[k++] = b + 1;
+                float a = ((i * 5 + j * 7) % 12) * MathF.PI / 6f, ca = MathF.Cos(a), sa = MathF.Sin(a);
+                float top = slope * half * (MathF.Abs(ca) + MathF.Abs(sa));
+                int first = v;
+                foreach ((float dx, float dy) in new[] { (-half, -half), (half, -half), (-half, half), (half, half) })
+                    vertices[v++] = new Vector3(i * size + half + dx, j * size + half + dy, slope * (dx * ca + dy * sa) - top);
+                indices[k++] = first; indices[k++] = first + 1; indices[k++] = first + 2;
+                indices[k++] = first + 2; indices[k++] = first + 1; indices[k++] = first + 3;
             }
         BodyDesc d = BodyDesc.Default;
         d.Shape = t.B.CreateMeshShape(vertices, indices);
         d.Position = new Vector3(120f, 120f, 0f);
         t.B.CreateBody(d);
-        BodyId car = t.Dynamic(t.B.CreateBoxShape(new Vector3(1f, 0.5f, 0.25f)), new Vector3(122f, 126f, 0.35f), wantsContacts: true);
+        BodyId car = t.Dynamic(t.B.CreateBoxShape(new Vector3(1f, 0.5f, 0.25f)), new Vector3(122f, 125f, 0.26f), wantsContacts: true);
         t.B.SetBodyFriction(car, 0.6f);
         t.B.SetBodySharedTurnFriction(car, true);
 
@@ -101,11 +106,11 @@ public class SharedTurnContactPointTests
             t.B.SetBodyLinearVelocity(car, new Vector3(8f, 0f, 0f));
             t.B.SetBodyAngularVelocity(car, new Vector3(0f, 0f, 1f));
             Step(t.B);
-            most = Math.Max(most, t.B.SharedTurnContactsForTest(car));
+            most = Math.Max(most, t.B.SharedTurnStepContactsForTest(car));
             Assert.True(t.B.TryGetBodyState(car, out BodyState s) && JoltTestBackend.Finite(s), $"the box's state is not finite at step {i}");
             Assert.True(s.Position.Z > -0.5f, $"the box fell through the mesh at step {i} (z {s.Position.Z:0.00})");
         }
 
-        Assert.True(most > VehicleContactSet.MaxManifolds, $"the box held at most {most} manifolds: the case of many contacts was not reached");
+        Assert.True(most > VehicleContactSet.MaxManifolds, $"the box held at most {most} manifolds in one collision step: the case of many contacts was not reached");
     }
 }
