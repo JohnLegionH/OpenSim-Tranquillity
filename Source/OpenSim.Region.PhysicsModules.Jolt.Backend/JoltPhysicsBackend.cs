@@ -2493,6 +2493,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 return;
             if (!_shapes.TryGet(shape.Value, out JoltShapeRecord shapeRec) || !IsLive(shapeRec))
                 throw new ArgumentException($"SetBodyShape: {shape} is not a live shape handle.");
+            // The vehicle turn rule's contact points lie on the old shape, about its old centre of mass. Jolt's SetShape
+            // drops its own contact cache for the body, and the rule forgets its points with it.
+            if (rec.SharedTurnFriction)
+                rec.Contacts.Clear();
             // Do not wake the body just because its shape changed (activation stays the caller's call).
             _bodyInterface.SetShape(jid, shapeRec.NativeShape!, recomputeMass, Activation.DontActivate);
             rec.Shape = shape;
