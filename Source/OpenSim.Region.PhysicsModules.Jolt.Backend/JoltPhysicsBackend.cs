@@ -1394,7 +1394,12 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         {
             CombineMaterials(in body1, in body2, in manifold, ref settings);
             PushContact(in body1, in body2, in manifold, in settings, ContactPhase.Begin);
+            ManifoldSeenForTests?.Invoke(new ManifoldSeen(Volatile.Read(ref _contactStep), body1.ID.ID, body1.IsDynamic,
+                                                          body2.ID.ID, body2.IsDynamic, manifold.PointCount));
         }
+
+        internal readonly record struct ManifoldSeen(long Step, uint Body1, bool Dynamic1, uint Body2, bool Dynamic2, uint Points);
+        internal static Action<ManifoldSeen>? ManifoldSeenForTests;
 
         private void HandleContactPersisted(
             PhysicsSystem system, in Body body1, in Body body2,
@@ -1402,6 +1407,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         {
             CombineMaterials(in body1, in body2, in manifold, ref settings);
             PushContact(in body1, in body2, in manifold, in settings, ContactPhase.Persist);
+            ManifoldSeenForTests?.Invoke(new ManifoldSeen(Volatile.Read(ref _contactStep), body1.ID.ID, body1.IsDynamic,
+                                                          body2.ID.ID, body2.IsDynamic, manifold.PointCount));
         }
 
         // WORKER-THREAD context, inside the step (which holds _simLock, so no setter changes a record meanwhile). The
