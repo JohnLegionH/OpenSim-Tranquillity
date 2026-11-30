@@ -18,13 +18,13 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-      with: { fetch-depth: 1, path: fix }
+      with: { fetch-depth: 0, path: fix }
     - uses: actions/checkout@v4
-      with: { fetch-depth: 1, ref: diag/kfg7-old, path: old }
+      with: { fetch-depth: 0, ref: diag/kfg7-old, path: old }
     - uses: actions/checkout@v4
-      with: { fetch-depth: 1, ref: diag/kfg7-dev, path: dev }
+      with: { fetch-depth: 0, ref: diag/kfg7-dev, path: dev }
     - uses: actions/checkout@v4
-      with: { fetch-depth: 1, ref: diag/kfg7-port, path: port }
+      with: { fetch-depth: 0, ref: diag/kfg7-port, path: port }
 
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
