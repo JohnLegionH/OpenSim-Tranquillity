@@ -115,6 +115,27 @@ public class SharedTurnFrictionListenerTests
         Assert.Equal(0, t.B.SharedTurnContactsForTest(car));
     }
 
+    // A new shape (a resized prim, a changed linkset) moves the body's centre of mass and its surface, so the points of
+    // the step before no longer lie on it. Jolt drops its own contact cache for the body then (BodyInterface::SetShape
+    // invalidates it), and the rule forgets its points with it.
+    [Fact]
+    public void SetBodyShape_UnderTheRule_ForgetsTheContactsRecordedOnTheOldShape()
+    {
+        using var t = new JoltTestBackend(SettingsWith(2));
+        t.Ground();
+        BodyId car = t.Dynamic(t.B.CreateBoxShape(new Vector3(1f, 0.5f, 0.25f)), new Vector3(128f, 128f, 0.27f), wantsContacts: true);
+        t.B.SetBodyFriction(car, 0.6f);
+        t.B.SetBodySharedTurnFriction(car, true);
+        t.B.SetBodyAngularVelocity(car, new Vector3(0f, 0f, 1f));
+        for (int i = 0; i < 5; i++)
+            Step(t.B);
+        Assert.True(t.B.SharedTurnContactsForTest(car) > 0, "the box on the ground recorded no contact");
+
+        t.B.SetBodyShape(car, t.B.CreateBoxShape(new Vector3(0.5f, 0.25f, 0.25f)), recomputeMass: true);
+
+        Assert.Equal(0, t.B.SharedTurnContactsForTest(car));
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
