@@ -1,0 +1,13 @@
+diff --git a/Source/OpenSim.Region.PhysicsModules.Jolt.Backend/JoltPhysicsBackend.cs b/Source/OpenSim.Region.PhysicsModules.Jolt.Backend/JoltPhysicsBackend.cs
+index 84cd9fb2c2..78e9b263c9 100644
+--- a/Source/OpenSim.Region.PhysicsModules.Jolt.Backend/JoltPhysicsBackend.cs
++++ b/Source/OpenSim.Region.PhysicsModules.Jolt.Backend/JoltPhysicsBackend.cs
+@@ -1520,7 +1520,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
+                     otherN[i] = -otherN[i];
+             float turn = TurnUnderPerPointFriction(in body1, in body2, in manifold, otherP[..others], otherN[..others], mu,
+                                                    settings.CombinedRestitution, Math.Max(1, _settings.VelocityIterations));
+-            if (MathF.Abs(spin) < SharedTurnBrakeOnlyBelow)
++            // diagnostic: brake-only at every turn rate
+                 turn = spin > 0f ? Math.Clamp(turn, 0f, spin) : Math.Clamp(turn, spin, 0f);
+             Vector3 centre = Vector3.Zero;
+             for (uint i = 0; i < count; i++)
