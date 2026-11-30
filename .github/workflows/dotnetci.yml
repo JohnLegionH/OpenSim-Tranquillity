@@ -1,7 +1,7 @@
 name: dotnet console app build
 
-# Diagnostic branch only, never for merge: the rough-ground vehicle spike cases on develop, and on the vehicle turn
-# branch with pull request 565 merged in, on the same runner, with the runner's CPU printed.
+# Diagnostic branch only, never for merge: the rough-ground vehicle spike cases on develop with pull request 565 merged
+# in (no vehicle turn change), with the runner's CPU printed.
 on:
   push:
     branches:
@@ -17,16 +17,14 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-      with: { fetch-depth: 0, ref: release/ci-develop, path: dev }
-    - uses: actions/checkout@v4
-      with: { fetch-depth: 0, ref: fix/jolt-vehicle-turn, path: merged }
+      with: { fetch-depth: 0, ref: release/ci-develop, path: dev565 }
 
-    - name: Merge pull request 565 into the branch
+    - name: Merge pull request 565 into develop
       run: |
-        git -C merged fetch -q https://github.com/OpenSim-NGC/OpenSim-Tranquillity.git refs/pull/565/head
-        git -C merged -c user.name=ci -c user.email=ci@example.org merge -q --no-edit FETCH_HEAD
+        git -C dev565 fetch -q https://github.com/OpenSim-NGC/OpenSim-Tranquillity.git refs/pull/565/head
+        git -C dev565 -c user.name=ci -c user.email=ci@example.org merge -q --no-edit FETCH_HEAD
         mkdir -p kfd
-        for t in dev merged; do git -C $t log -1 --format="$t %H parents %P" | tee -a kfd/heads.txt; done
+        git -C dev565 log -1 --format="dev565 %H parents %P" | tee kfd/heads.txt
 
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
@@ -45,7 +43,7 @@ jobs:
         RUN_KNOWN_FAILURES: '1'
       shell: bash {0}
       run: |
-        for t in dev merged; do
+        for t in dev565; do
           p=$t/Tests/OpenSim.Region.PhysicsModules.Jolt.Tests/OpenSim.Region.PhysicsModules.Jolt.Tests.csproj
           dotnet restore $p > kfd/$t-build.txt 2>&1
           dotnet build $p --configuration Release --no-restore >> kfd/$t-build.txt 2>&1 || { echo "$t build failed"; tail -30 kfd/$t-build.txt; continue; }
@@ -60,6 +58,6 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: kfg9t2-${{ matrix.job }}
+        name: kfg9b-${{ matrix.job }}
         path: kfd
         retention-days: 7
