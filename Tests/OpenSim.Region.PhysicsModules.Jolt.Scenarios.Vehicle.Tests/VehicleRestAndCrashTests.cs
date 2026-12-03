@@ -12,14 +12,25 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Tests;
 
 /// <summary>
 /// Parked vehicles sleep, and vehicles that crash stay physical: the harness's park-* and crash-* scenarios at 11 and
-/// 45 Hz. Serial with the other native tests: every run steps a real backend on the shared job pool.
+/// 45 Hz; the parked cars under both <c>[Jolt] VehicleBehaviour</c> values (InWorldz is the shipped one), the crashes under
+/// SecondLife. These tolerance checks are what covers the crash and parked-car harness runs: the stock native gives slightly different figures on Intel and AMD
+/// processors, so no exact baseline holds them. Serial with the other native tests: every run steps a real backend on the shared job pool.
 /// </summary>
 [Collection(JoltNativeSerial.Name)]
 public class VehicleRestAndCrashTests
 {
-    private static RunResult Run(string scenario, double rate, string presets = null)
+    private readonly ITestOutputHelper _out;
+    public VehicleRestAndCrashTests(ITestOutputHelper output) => _out = output;
+
+    private static HarnessOptions Under(string behaviour, HarnessOptions o)
     {
-        var o = new HarnessOptions { RateHz = rate }.SecondLife();
+        o.Jolt["VehicleBehaviour"] = behaviour;
+        return o;
+    }
+
+    private static RunResult Run(string scenario, double rate, string presets = null, string behaviour = "SecondLife")
+    {
+        var o = Under(behaviour, new HarnessOptions { RateHz = rate });
         if (presets != null)
             o.Jolt["VehiclePresets"] = presets;
         return Harness.Harness.Run(Harness.Harness.Find(scenario), o);
@@ -28,21 +39,29 @@ public class VehicleRestAndCrashTests
     // A parked vehicle goes to sleep within this many seconds of its last motor input (park-new: of the start) and
     // stays asleep to the end of the run; the engine then has no body awake.
     [Theory]
-    [InlineData("park-new", 11.0, 6.0, null)]
-    [InlineData("park-new", 45.0, 6.0, null)]
-    [InlineData("park-faded", 11.0, 14.0, null)]
-    [InlineData("park-faded", 45.0, 14.0, null)]
-    [InlineData("park-drive", 11.0, 14.0, null)]
+    [InlineData("park-new", 11.0, 6.0, null, "SecondLife")]
+    [InlineData("park-new", 45.0, 6.0, null, "SecondLife")]
+    [InlineData("park-faded", 11.0, 14.0, null, "SecondLife")]
+    [InlineData("park-faded", 45.0, 14.0, null, "SecondLife")]
+    [InlineData("park-drive", 11.0, 14.0, null, "SecondLife")]
     // At 45 Hz the test car comes to rest tilted 0.2 to 0.3 degrees (legacy: angular deflection pitches it toward the
     // jitter of its contact velocity; documented: rolled, with nothing to level it). With no contact friction the
     // ground's push along that tilt slid it at 0.02 to 0.035 m/s until 20 to 26 s after the key; the rest rule
     // ([Jolt] VehicleRestSpeed) now holds it, its steady speed there being about 0.05 m/s.
-    [InlineData("park-drive", 45.0, 10.0, "legacy")]
-    [InlineData("park-drive", 45.0, 10.0, "documented")]
-    public void A_parked_vehicle_goes_to_sleep_and_stays_asleep(string scenario, double rate, double within, string presets)
+    [InlineData("park-drive", 45.0, 10.0, "legacy", "SecondLife")]
+    [InlineData("park-drive", 45.0, 10.0, "documented", "SecondLife")]
+    [InlineData("park-new", 11.0, 6.0, null, "InWorldz")]
+    [InlineData("park-new", 45.0, 6.0, null, "InWorldz")]
+    [InlineData("park-faded", 11.0, 14.0, null, "InWorldz")]
+    [InlineData("park-faded", 45.0, 14.0, null, "InWorldz")]
+    [InlineData("park-drive", 11.0, 14.0, null, "InWorldz")]
+    [InlineData("park-drive", 45.0, 10.0, "legacy", "InWorldz")]
+    [InlineData("park-drive", 45.0, 10.0, "documented", "InWorldz")]
+    public void A_parked_vehicle_goes_to_sleep_and_stays_asleep(string scenario, double rate, double within, string presets, string behaviour)
     {
-        RunResult r = Run(scenario, rate, presets);
+        RunResult r = Run(scenario, rate, presets, behaviour);
         Summary m = r.Summary;
+        _out.WriteLine($"{behaviour} {scenario} {rate} Hz {presets}: asleep after {m.SleepAfter:0.000} s (limit {within}), active at end {m.ActiveAtEnd}");
         Assert.Equal(0, m.NonFinite);
         Assert.False(double.IsNaN(m.SleepAfter), $"{r.Name}: still awake at the end");
         Assert.InRange(m.SleepAfter, 0.0, within);
