@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        m: [kick, kick11]
+        m: [jump, jump11]
     defaults:
       run:
         shell: bash
@@ -50,6 +50,10 @@ jobs:
               cond = ' && timeStep > 0.05f' if m=='kick11' else ''
               rep('private bool _vehicleStepUnavailable;', 'private bool _vehicleStepUnavailable; private float _mutT;')
               rep(anchor, anchor+' _mutT += timeStep; if ('+iw+cond+' && _mutT > 3.0f && _mutT < 3.4f) _vehicleBody.LinearVelocity = new Vector3(-50f, 0f, 0f); // MUTANT '+m)
+          if m in ('jump','jump11'):
+              cond = ' && timeStep > 0.05f' if m=='jump11' else ''
+              rep('private bool _vehicleStepUnavailable;', 'private bool _vehicleStepUnavailable; private float _mutT;')
+              rep(anchor, anchor+' _mutT += timeStep; if ('+iw+cond+' && _mutT > 3.0f && _mutT < 3.4f && _backend.TryGetBodyState(_body, out BodyState mst)) { var f = Vector3.UnitX * _vehicleBody.Orientation; var np = mst.Position; np.X += 4f * f.X; np.Y += 4f * f.Y; _backend.SetBodyTransform(_body, np, mst.Orientation, activate: true); } // MUTANT '+m)
           if m=='sleep':   rep('bool idle = _vehicle.IsIdle;', 'bool idle = _vehicle.IsIdle && !'+iw+'; // MUTANT sleep')
           if m=='sensor':  rep(anchor, anchor+' if '+iw+' _backend.SetBodySensor(_body, true); // MUTANT sensor')
           if m=='rate':    rep(anchor, anchor+' if ('+iw+' && timeStep > 0.05f) _vehicleBody.LinearVelocity = _vehicleBody.LinearVelocity * 0.7f; // MUTANT rate')
