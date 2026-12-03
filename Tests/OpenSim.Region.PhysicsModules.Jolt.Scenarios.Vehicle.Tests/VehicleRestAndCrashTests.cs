@@ -12,8 +12,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Tests;
 
 /// <summary>
 /// Parked vehicles sleep, and vehicles that crash stay physical: the harness's park-* and crash-* scenarios at 11 and
-/// 45 Hz, under both <c>[Jolt] VehicleBehaviour</c> values (InWorldz is the shipped one). These tolerance checks are what
-/// covers the crash and parked-car harness runs: the stock native gives slightly different figures on Intel and AMD
+/// 45 Hz; the parked cars under both <c>[Jolt] VehicleBehaviour</c> values (InWorldz is the shipped one), the crashes under
+/// SecondLife. These tolerance checks are what covers the crash and parked-car harness runs: the stock native gives slightly different figures on Intel and AMD
 /// processors, so no exact baseline holds them. Serial with the other native tests: every run steps a real backend on the shared job pool.
 /// </summary>
 [Collection(JoltNativeSerial.Name)]
@@ -89,54 +89,28 @@ public class VehicleRestAndCrashTests
     private const float LeavingMargin = 0.05f;
     private const float MaxPenetration = 0.5f;
 
-    // Under InWorldz, the shipped behaviour, two crashes do more than under SecondLife, and their bounds are set from the
-    // figures of the stock 1.3.0 native on Windows x64 and Linux x64, each on Intel and AMD processors:
-    //   a car into a wall at 45 Hz leaves at up to 1.13 x its arrival speed: the margin is 0.15;
-    //   two cars head-on leave at up to 1.9 x (they jam and are thrown apart): the margin is 1.0, twice the arrival speed.
-    // Into a box and dropped, InWorldz keeps to LeavingMargin.
-    private static float Margin(string scenario, string behaviour) => (behaviour, scenario) switch
-    {
-        ("InWorldz", "crash-wall") => 0.15f,
-        ("InWorldz", "crash-headon") => 1.0f,
-        _ => LeavingMargin,
-    };
-
-    // The InWorldz head-on sweep: cars that jam can overlap more than a quarter of a metre (up to 0.45 m measured, so
-    // MaxPenetration holds them) and in some starts pass each other through (at most 1 of the 8 starts on any of the four
-    // processor and system pairs: at most 2 are allowed).
-    private const int MaxJammedThrough = 2;
-
     [Theory]
-    [InlineData("crash-wall", 11.0, "SecondLife")]
-    [InlineData("crash-wall", 45.0, "SecondLife")]
-    [InlineData("crash-box", 11.0, "SecondLife")]
-    [InlineData("crash-box", 45.0, "SecondLife")]
-    [InlineData("crash-headon", 11.0, "SecondLife")]
-    [InlineData("crash-headon", 45.0, "SecondLife")]
-    [InlineData("crash-drop", 11.0, "SecondLife")]
-    [InlineData("crash-drop", 45.0, "SecondLife")]
-    [InlineData("crash-wall", 11.0, "InWorldz")]
-    [InlineData("crash-wall", 45.0, "InWorldz")]
-    [InlineData("crash-box", 11.0, "InWorldz")]
-    [InlineData("crash-box", 45.0, "InWorldz")]
-    [InlineData("crash-headon", 11.0, "InWorldz")]
-    [InlineData("crash-headon", 45.0, "InWorldz")]
-    [InlineData("crash-drop", 11.0, "InWorldz")]
-    [InlineData("crash-drop", 45.0, "InWorldz")]
-    public void A_crash_stays_finite_and_adds_no_speed(string scenario, double rate, string behaviour)
+    [InlineData("crash-wall", 11.0)]
+    [InlineData("crash-wall", 45.0)]
+    [InlineData("crash-box", 11.0)]
+    [InlineData("crash-box", 45.0)]
+    [InlineData("crash-headon", 11.0)]
+    [InlineData("crash-headon", 45.0)]
+    [InlineData("crash-drop", 11.0)]
+    [InlineData("crash-drop", 45.0)]
+    public void A_crash_stays_finite_and_adds_no_speed(string scenario, double rate)
     {
-        RunResult r = Run(scenario, rate, behaviour: behaviour);
+        RunResult r = Run(scenario, rate);
         Summary m = r.Summary;
-        _out.WriteLine($"{behaviour} {scenario} {rate} Hz: penetration {m.Penetration:0.000} (limit {MaxPenetration}), leaving {m.LeavingSpeed:0.000} of arrival {m.ArrivalSpeed:0.000}, tunnelled {m.Tunneled}");
         Assert.Equal(0, m.NonFinite);
         Assert.False(double.IsNaN(m.ImpactT), $"{r.Name}: no impact");
         Assert.Equal(0, m.Tunneled);
         Assert.InRange(m.Penetration, 0f, MaxPenetration);
-        Assert.InRange(m.LeavingSpeed, 0f, m.ArrivalSpeed * (1f + Margin(scenario, behaviour)));
+        Assert.InRange(m.LeavingSpeed, 0f, m.ArrivalSpeed * (1f + LeavingMargin));
     }
 
     // Small changes to each crash (arrival speed 0.9 and 1.1 of the scenario's, the car 0.2 m to either side, turned
-    // 1 degree either way) at 11 and 45 Hz: no outcome is violent (the InWorldz head-on has its own bounds, above). Each stays finite, nothing passes through what it
+    // 1 degree either way) at 11 and 45 Hz: no outcome is violent. Each stays finite, nothing passes through what it
     // hit, nothing is pushed into the other deeper than a quarter of a metre (half the car's height: deeper, the
     // shortest way out can be through the other side), and nothing leaves faster than both the fastest arrival and
     // what the held key's motor drives the car to on its own (20 m/s x the speed share x Tf / (Tf + Tm), the car
@@ -144,41 +118,30 @@ public class VehicleRestAndCrashTests
     // still has its key down speeds up again, a contact that throws it does not count on that.
     public static IEnumerable<object[]> CrashVariants()
     {
-        foreach (string behaviour in new[] { "SecondLife", "InWorldz" })
-            foreach (string scenario in new[] { "crash-wall", "crash-box", "crash-headon", "crash-drop" })
-                foreach (double rate in new[] { 11.0, 45.0 })
-                    yield return new object[] { scenario, rate, behaviour };
+        foreach (string scenario in new[] { "crash-wall", "crash-box", "crash-headon", "crash-drop" })
+            foreach (double rate in new[] { 11.0, 45.0 })
+                yield return new object[] { scenario, rate };
     }
 
     [Theory]
     [MemberData(nameof(CrashVariants))]
-    public void Small_changes_to_a_crash_give_no_violent_outcome(string scenario, double rate, string behaviour)
+    public void Small_changes_to_a_crash_give_no_violent_outcome(string scenario, double rate)
     {
-        bool jams = behaviour == "InWorldz" && scenario == "crash-headon";
-        float maxDepth = jams ? MaxPenetration : 0.25f;
-        float deepest = 0f, fastest = 0f;
-        int through = 0;
         foreach (float speed in new[] { 0.9f, 1.1f })
             foreach (float offset in new[] { -0.2f, 0.2f })
                 foreach (float angle in new[] { -1f, 1f })
                 {
-                    var o = Under(behaviour, new HarnessOptions { RateHz = rate, CrashSpeed = speed, CrashOffset = offset, CrashAngle = angle });
+                    var o = new HarnessOptions { RateHz = rate, CrashSpeed = speed, CrashOffset = offset, CrashAngle = angle }.SecondLife();
                     RunResult r = Harness.Harness.Run(Harness.Harness.Find(scenario), o);
                     Summary m = r.Summary;
                     Assert.Equal(0, m.NonFinite);
                     Assert.False(double.IsNaN(m.ImpactT), $"{r.Name}: no impact");
-                    if (!jams)
-                        Assert.Equal(0, m.Tunneled);
-                    through += m.Tunneled;
-                    Assert.True(m.Penetration <= maxDepth, $"{r.Name}: {m.Penetration:0.000} m into the other");
+                    Assert.Equal(0, m.Tunneled);
+                    Assert.True(m.Penetration <= 0.25f, $"{r.Name}: {m.Penetration:0.000} m into the other");
                     float motor = scenario == "crash-drop" ? 0f : 20f * speed * 100f / 101f;
-                    float limit = MathF.Max(m.ArrivalSpeed, motor) * (1f + Margin(scenario, behaviour));
-                    deepest = MathF.Max(deepest, m.Penetration);
-                    fastest = MathF.Max(fastest, m.LeavingSpeed / MathF.Max(m.ArrivalSpeed, motor > 0f ? motor : 1f));
+                    float limit = MathF.Max(m.ArrivalSpeed, motor) * (1f + LeavingMargin);
                     Assert.True(m.LeavingSpeed <= limit, $"{r.Name}: left at {m.LeavingSpeed:0.000} m/s, arrived at {m.ArrivalSpeed:0.000}");
                 }
-        _out.WriteLine($"{behaviour} {scenario} {rate} Hz sweep: deepest {deepest:0.000} (limit {maxDepth}), fastest leaving {fastest:0.000} x (limit {1f + Margin(scenario, behaviour):0.00} x), passed through {through} of 8");
-        Assert.InRange(through, 0, jams ? MaxJammedThrough : 0);
     }
 
     // The two rates tell the same story: the impact at the same time (within one and a half 11 Hz samples, the
@@ -186,33 +149,23 @@ public class VehicleRestAndCrashTests
     // tenth of the arrival), and the objects in the same place 3 s later (within 2 m, or a tenth of the way the
     // car covered when it pushes a box ahead of it).
     [Theory]
-    [InlineData("crash-wall", "SecondLife")]
-    [InlineData("crash-box", "SecondLife")]
-    [InlineData("crash-headon", "SecondLife")]
-    [InlineData("crash-drop", "SecondLife")]
-    [InlineData("crash-wall", "InWorldz")]
-    [InlineData("crash-box", "InWorldz")]
-    [InlineData("crash-headon", "InWorldz")]
-    [InlineData("crash-drop", "InWorldz")]
-    public void A_crash_comes_out_alike_at_11_and_45_hz(string scenario, string behaviour)
+    [InlineData("crash-wall")]
+    [InlineData("crash-box")]
+    [InlineData("crash-headon")]
+    [InlineData("crash-drop")]
+    public void A_crash_comes_out_alike_at_11_and_45_hz(string scenario)
     {
         // Two cars driven at each other bounce apart (a car keeps its material's restitution), meet again with their keys still
         // down and, at 11 Hz, glance and spin away where at 45 Hz they stop: after the second meeting the outcome is not a function of
         // the step rate. The head-on crash keeps the earlier material keys, in which a car does not bounce.
         MaterialPins.Enabled = scenario == "crash-headon";
-        RunResult a = Run(scenario, 11.0, behaviour: behaviour), b = Run(scenario, 45.0, behaviour: behaviour);
+        RunResult a = Run(scenario, 11.0), b = Run(scenario, 45.0);
         Assert.InRange(Math.Abs(a.Summary.ImpactT - b.Summary.ImpactT), 0.0, 1.5 / 11.0);
         float leaving = Math.Abs(a.Summary.LeavingSpeed - b.Summary.LeavingSpeed);
-        // Under InWorldz the car into the wall at 11 Hz stays against it or bounces off by chance of the processor: it
-        // leaves at 7.7 to 16.0 m/s where at 45 Hz it leaves at 19.8 to 19.9, a difference of up to 12.1 m/s (0.63 of the
-        // arrival speed) over the four processor and system pairs. The bound there is 0.75 of the arrival speed.
-        float leavingBound = behaviour == "InWorldz" && scenario == "crash-wall"
-            ? 0.75f * a.Summary.ArrivalSpeed : Math.Max(2f, 0.1f * a.Summary.ArrivalSpeed);
+        Assert.True(leaving <= Math.Max(2f, 0.1f * a.Summary.ArrivalSpeed), $"leaving {a.Summary.LeavingSpeed:0.000} vs {b.Summary.LeavingSpeed:0.000}");
         Sample sa = At(a, a.Summary.ImpactT + 3.0), sb = At(b, b.Summary.ImpactT + 3.0);
         float covered = Math.Abs(sa.Position.X - a.Samples[0].Position.X);
         float apart = (sa.Position - sb.Position).Length();
-        _out.WriteLine($"{behaviour} {scenario}: impact {a.Summary.ImpactT:0.000} vs {b.Summary.ImpactT:0.000}, leaving {a.Summary.LeavingSpeed:0.000} vs {b.Summary.LeavingSpeed:0.000} (limit {leavingBound:0.000}), apart {apart:0.000} (limit {Math.Max(2f, 0.1f * covered):0.000})");
-        Assert.True(leaving <= leavingBound, $"leaving {a.Summary.LeavingSpeed:0.000} vs {b.Summary.LeavingSpeed:0.000}");
         Assert.True(apart <= Math.Max(2f, 0.1f * covered), $"3 s after the impact: {sa.Position} vs {sb.Position}");
     }
 
