@@ -1,73 +1,63 @@
 name: dotnet console app build
 
+# Diagnostic branch only, never for merge: the eight Jolt test projects on develop with the open Jolt branches merged in,
+# on several runners, each with its CPU printed.
 on:
   push:
     branches:
-      - develop
-      - master
-      - 'release/*'
-
-  pull_request:
-    branches: 
-      - develop
       - 'release/*'
 
 jobs:
-  build:
+  jolt:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5, 6]
 
     steps:
-    - name: Checkout Repository
-      uses: actions/checkout@v4 
-      with:
-        fetch-depth: 0
+    - uses: actions/checkout@v4
+      with: { fetch-depth: 0 }
+
+    - name: Tree
+      run: |
+        mkdir -p kfd
+        git checkout -q HEAD~1
+        git log -1 --format="tested HEAD %H tree %T parents %P" | tee kfd/heads.txt
 
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: '10.0.x'
 
-    - name: Activate Nerdbank.GitVersioning
-      uses: dotnet/nbgv@v0.4.1
-      id: nbgv # Instantiates environment arrays (e.g., \$NBGV_NuGetPackageVersion)
+    - name: Runner CPU
+      run: |
+        lscpu > kfd/cpu.txt
+        grep -E 'Model name|Vendor ID|^CPU\(s\)' kfd/cpu.txt
 
-    - name: Restore dependencies
-      env:
-        GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-      run: dotnet restore ./Tranquillity.sln
-
-    - name: Build
-      env:
-        GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-      run: dotnet build ./Tranquillity.sln --configuration Release --no-restore
-
-    # Every test project in the solution runs. The job fails on a test that fails and is not in
-    # Tests/known-failures.txt, or on a test project that produced no results (a crashed test host);
-    # known failures that pass are listed so the file can be trimmed. See Tests/README-CI.md.
-    - name: Test
+    - name: Jolt test projects
       continue-on-error: true
       env:
+        GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
         RUN_KNOWN_FAILURES: '1'
-      run: >
-        dotnet test ./Tranquillity.sln --configuration Release --no-build
-        --logger "trx;LogFilePrefix=results" --results-directory TestResults
-        --blame-hang --blame-hang-timeout 15m
+      shell: bash {0}
+      run: |
+        base=Tests/OpenSim.Region.PhysicsModules.Jolt
+        for s in Tests Backend.Tests Diagnostics.Tests Harness.Tests Scenarios.Avatar.Tests Scenarios.Prim.Tests Scenarios.Vehicle.Tests Vehicles.Tests; do
+          p=$base.$s/OpenSim.Region.PhysicsModules.Jolt.$s.csproj
+          dotnet restore $p > kfd/$s-build.txt 2>&1
+          dotnet build $p --configuration Release --no-restore >> kfd/$s-build.txt 2>&1 || { echo "$s build failed"; tail -30 kfd/$s-build.txt; continue; }
+          dotnet test $p --configuration Release --no-build --blame-hang --blame-hang-timeout 15m --logger "console;verbosity=normal" > kfd/$s-test.txt 2>&1
+          echo "== $s exit=$?"
+          grep -E '^Total tests|^ +(Passed|Failed|Skipped):' kfd/$s-test.txt | tr -s ' ' | tr '\n' ' '; echo
+          grep -E '^ +Failed [A-Za-z]' kfd/$s-test.txt
+          grep -A1 'Error Message' kfd/$s-test.txt | grep -v -E 'Error Message|^--'
+        done
 
-    - name: Compare with known failures
-      run: python3 tools/check-test-results.py TestResults Tests/known-failures.txt Tranquillity.sln
-
-    - name: Upload test results
+    - name: Upload
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: test-results
-        path: TestResults
-        retention-days: 14
-
-#   Conditional Execution: Triggers deployment pipelines strictly for production code signatures
-#    - name: Publish Production Release
-#      if: github.ref == 'refs/heads/master'
-#      run: |
-#        echo "Deploying version \${{ steps.nbgv.outputs.SimpleVersion }} to Production Env!"
-#        # Insert target dotnet nuget push or server staging scripts here
-#        #
+        name: jolt-${{ matrix.job }}
+        path: kfd
+        retention-days: 7
