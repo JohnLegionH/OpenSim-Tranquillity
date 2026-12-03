@@ -1,0 +1,109 @@
+# Copyright (c) 2026 Legion Builds
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Diagnostic only, never for a pull request: runs the harness runs of Tests/JoltPhysicsHarness/ci/runs.txt twice on
+# several runners, prints each runner's CPU, checks both passes against the committed baselines, and uploads the
+# output so the runners can be compared.
+name: Jolt baseline diagnostic
+
+on:
+  push:
+    branches:
+      - 'diag/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  harness:
+    name: harness ${{ matrix.os }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+        include:
+          - os: windows-2022
+            n: 1
+          - os: windows-2022
+            n: 2
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up .NET from global.json
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+
+      - name: Print the CPU
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/harness" | Out-Null
+          if ($IsLinux) { $cpu = (Get-Content /proc/cpuinfo | Select-String '^model name' | Select-Object -First 1).Line.Split(':',2)[1].Trim() }
+          else { $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim() }
+          "cpu=$cpu" | Tee-Object "$env:RUNNER_TEMP/harness/cpu.txt"
+          "os=${{ matrix.os }}" | Add-Content "$env:RUNNER_TEMP/harness/cpu.txt"
+          "n=${{ matrix.n }}" | Add-Content "$env:RUNNER_TEMP/harness/cpu.txt"
+
+      - name: Build the harness
+        run: dotnet build Tests/JoltPhysicsHarness -c Release --disable-build-servers -nodeReuse:false -p:UseSharedCompilation=false
+
+      - name: Run the listed harness runs twice
+        run: |
+          dll=Tests/JoltPhysicsHarness/bin/Release/net10.0/JoltPhysicsHarness.dll
+          for pass in a b; do
+            out="$RUNNER_TEMP/harness/$pass"
+            mkdir -p "$out"
+            grep -v '^[[:space:]]*#' Tests/JoltPhysicsHarness/ci/runs.txt | grep ':' | while IFS= read -r line; do
+              name="${line%%:*}"
+              args="${line#*:}"
+              case "$name" in *[!A-Za-z0-9_-]*|'') echo "bad run name '$name'"; exit 1;; esac
+              echo "::group::$pass $name:$args"
+              # shellcheck disable=SC2086
+              dotnet "$dll" $args --out "$out/$name" > "$out/$name.txt"
+              echo "::endgroup::"
+            done
+          done
+
+      - name: Check both passes against the baselines
+        if: always()
+        run: |
+          dll=Tests/JoltPhysicsHarness/bin/Release/net10.0/JoltPhysicsHarness.dll
+          worst=0
+          for pass in a b; do
+            out="$RUNNER_TEMP/harness/$pass"
+            set +e
+            dotnet "$dll" --check-baseline "$out" --baselines Tests/JoltPhysicsHarness/ci/baselines > "$RUNNER_TEMP/harness/check-$pass.txt"
+            rc=$?
+            set -e
+            echo "pass $pass exit $rc"
+            cat "$RUNNER_TEMP/harness/check-$pass.txt"
+            echo "$rc" > "$RUNNER_TEMP/harness/check-$pass.exit"
+            if [ "$rc" -eq 1 ] || [ "$rc" -eq 2 ]; then worst=1; fi
+          done
+          exit "$worst"
+
+      - name: Upload the output
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: harness-${{ matrix.os }}-${{ matrix.n }}
+          path: ${{ runner.temp }}/harness
+          if-no-files-found: ignore
