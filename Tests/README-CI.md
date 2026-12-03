@@ -52,6 +52,19 @@ To run known failures while investigating or verifying a fix:
 RUN_KNOWN_FAILURES=1 dotnet test <test-project> -c Debug
 ```
 
+## Harness baselines
+
+`BaselineCheckTests` checks the committed Jolt harness baselines
+(`Tests/JoltPhysicsHarness/ci/baselines`) against the run list `Tests/JoltPhysicsHarness/ci/runs.txt`.
+A baseline holds exact figures for one native build. The stock JoltPhysics.Native files are not built
+with Jolt's `CROSS_PLATFORM_DETERMINISTIC` option, and the same file gives different figures on Intel
+and AMD processors for the crash and vehicle runs. CI runners come with either, so the run list holds
+only runs whose figures are the same on both. The crash, crash sweep, parked car, ramp and InWorldz
+vehicle scenarios are checked by tolerance in the Jolt test projects instead
+(`VehicleRestAndCrashTests`, `VehicleInWorldzTargetStepTests`, `VehicleInWorldzMotorHarnessTests`,
+`VehicleInWorldzLevelCarTests`, `VehicleLiftAndSwitchTests` and `VehicleInWorldzMouselookTurnTests`).
+A run added to the list must give the same figures on both processor makes.
+
 ## Test projects not in the solution
 
 These test projects do not compile on `develop`, so they are not in the solution and CI does not run

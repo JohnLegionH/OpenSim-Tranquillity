@@ -831,7 +831,7 @@ the flat mesh floor 15 then 0 / 19 then 0 (it also keeps its speed: it ends 128.
 terrain 3 then 0 / 3 then 0; a sled on the rippled floor stops dead at its start with the setting off and slides 6 m with
 it on; a sled on the flat floor, and an avatar on every ground, show no hitch either way. The ball on the rippled floor
 counts about the same either way (20 then 21): the ripple itself bends its vertical speed by more than the threshold.
-With `BodyEnhancedEdgeRemoval` on, 11 of the 13 recorded harness baselines move (the car, crash and ramp rows: the terrain is
+With `BodyEnhancedEdgeRemoval` on, 11 of the 13 harness baselines then recorded moved (the car, crash and ramp rows: the terrain is
 a heightfield, so every body on the ground meets the removal); with `AvatarEnhancedEdgeRemoval` on none does. Both stay
 off by default for that reason and for the extra cost per contact, which was not measured.
 
@@ -1540,9 +1540,10 @@ holds one float for each and keeps a decay at 120 s at most, so after the vehicl
 another region the motor comes back with one value on all three axes.
 
 Choose `InWorldz` for a region whose vehicles were built for InWorldz or Halcyon grids and are tuned against these behaviours; set
-`SecondLife` for vehicles built for Second Life that are tuned against its documented behaviour. In the harness the choice is `--jolt VehicleBehaviour=InWorldz`; the runs `iw-car-pad`,
-`iw-car-ramp`, `iw-airplane` and `iw-mouselook-turn` of `ci/runs.txt` record it (a car on level ground, a car down a 15 degree ramp,
-an airplane, a car turned 90 degrees by the mouselook camera), checked with the regression check below like the other runs.
+`SecondLife` for vehicles built for Second Life that are tuned against its documented behaviour. In the harness the choice is `--jolt VehicleBehaviour=InWorldz`. A car on level ground, a car down a 15 degree ramp, an airplane
+and a car turned 90 degrees by the mouselook camera are checked under it by tolerance in the vehicle tests (`VehicleInWorldzLevelCarTests`,
+`VehicleInWorldzMotorHarnessTests`, `VehicleLiftAndSwitchTests`, `VehicleInWorldzMouselookTurnTests`), not by the regression check
+below: their figures differ between Intel and AMD processors.
 
 Not built from the InWorldz code, and why: the friction stop below 0.002 m/s (`VehicleDynamics.cs:1500-1508`) is reached only when
 the vehicle's speed is under 0.002 m/s and one component of its local velocity is at least 0.002 m/s, which cannot both hold (no
@@ -2110,7 +2111,9 @@ dotnet Tests/JoltPhysicsHarness/bin/Release/net10.0/JoltPhysicsHarness.dll --che
 
 The baseline depends on the joltc build that was loaded, not on the operating system: the stock
 files are built without Jolt's `CROSS_PLATFORM_DETERMINISTIC` option, so the stock Windows x64 file
-gives different results from the stock Linux x64 file. Each `--out` folder holds `native.txt`,
+gives different results from the stock Linux x64 file. The same file also gives different results on
+Intel and AMD processors for the crash and vehicle runs, so `ci/runs.txt` lists only runs that come
+out the same on both. Each `--out` folder holds `native.txt`,
 naming the build the run loaded, and the check reads `ci/baselines/stock-<version>-<rid>/` for that
 file. It leaves out `ray_us_per_cast`, which is timed on the wall clock. A build with
 no baseline (the stock Arm64 and macOS files, a file the module has no record of, or a new package
