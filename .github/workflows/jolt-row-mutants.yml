@@ -1,0 +1,65 @@
+# Copyright (c) 2026 Legion Builds
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Diagnostic only, never for a pull request: applies a temporary fault that acts on InWorldz vehicles only, and shows which
+# of the crash rows fail with it.
+name: Jolt row mutants
+
+on:
+  push:
+    branches:
+      - 'diag/**-mutants'
+
+permissions:
+  contents: read
+
+jobs:
+  mutant:
+    name: mutant ${{ matrix.m }}
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        m: [kick, kick11]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Apply the fault
+        run: |
+          cat > "$RUNNER_TEMP/mutate.py" <<'PY'
+          import sys
+          p,m=sys.argv[1],sys.argv[2]; s=open(p,newline='',encoding='utf-8-sig').read(); raw=open(p,'rb').read()
+          anchor='IsColliding = _backend.BodyHadContact(_body);'
+          iw='(_vehicle.Settings.Behaviour == Vehicles.VehicleBehaviour.InWorldz)'
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,(a,s.count(a)); s=s.replace(a,b)
+          if m in ('kick','kick11'):
+              cond = ' && timeStep > 0.05f' if m=='kick11' else ''
+              rep('private bool _vehicleStepUnavailable;', 'private bool _vehicleStepUnavailable; private float _mutT;')
+              rep(anchor, anchor+' _mutT += timeStep; if ('+iw+cond+' && _mutT > 3.0f && _mutT < 3.4f) _vehicleBody.LinearVelocity = new Vector3(-50f, 0f, 0f); // MUTANT '+m)
+          if m=='sleep':   rep('bool idle = _vehicle.IsIdle;', 'bool idle = _vehicle.IsIdle && !'+iw+'; // MUTANT sleep')
+          if m=='sensor':  rep(anchor, anchor+' if '+iw+' _backend.SetBodySensor(_body, true); // MUTANT sensor')
+          if m=='rate':    rep(anchor, anchor+' if ('+iw+' && timeStep > 0.05f) _vehicleBody.LinearVelocity = _vehicleBody.LinearVelocity * 0.7f; // MUTANT rate')
+          if m=='drag':    rep(anchor, anchor+' if '+iw+' _vehicleBody.LinearVelocity = _vehicleBody.LinearVelocity * 0.98f; // MUTANT drag')
+          open(p,'w',newline='',encoding='utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8').write(s)
+          PY
+          python -I "$RUNNER_TEMP/mutate.py" Source/OpenSim.Region.PhysicsModules.Jolt/JoltPrim.cs ${{ matrix.m }}
+          grep -c MUTANT Source/OpenSim.Region.PhysicsModules.Jolt/JoltPrim.cs
+      - name: Run the crash rows
+        run: |
+          p=Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Vehicle.Tests/OpenSim.Region.PhysicsModules.Jolt.Scenarios.Vehicle.Tests.csproj
+          dotnet build "$p" -c Release -nodeReuse:false -p:UseSharedCompilation=false > build.log 2>&1 || { tail -30 build.log; exit 2; }
+          dotnet test "$p" -c Release --no-build --filter "FullyQualifiedName~VehicleRestAndCrashTests" --logger "console;verbosity=normal" > test.log 2>&1 || true
+          grep -E "^\s*Failed OpenSim|Total tests|Passed:|Failed:" test.log
