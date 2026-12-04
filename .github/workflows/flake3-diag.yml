@@ -1,0 +1,98 @@
+# Copyright (c) 2026 Legion Builds
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Diagnostic only, never for a pull request: on several Linux runners, prints the CPU, runs the Phlox test project once
+# in full, then each touched test 20 times, and uploads the output.
+name: Phlox busy-machine test diagnostic
+
+on:
+  push:
+    branches:
+      - 'diag/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  tests:
+    name: tests ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up .NET from global.json
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+
+      - name: Print the CPU
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cpu=$(grep -m1 '^model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')
+          echo "cpu=$cpu" | tee "$RUNNER_TEMP/out/cpu.txt"
+          echo "n=${{ matrix.n }}" >> "$RUNNER_TEMP/out/cpu.txt"
+
+      - name: Build the test project
+        run: |
+          p=InWorldz.Phlox.Tests
+          dotnet build "Tests/$p/$p.csproj" -c Release --disable-build-servers -nodeReuse:false -p:UseSharedCompilation=false > "$RUNNER_TEMP/out/$p.build.log" 2>&1 || { tail -50 "$RUNNER_TEMP/out/$p.build.log"; exit 1; }
+
+      - name: Run the project in full once
+        run: |
+          p=InWorldz.Phlox.Tests
+          set +e
+          dotnet test "Tests/$p/$p.csproj" -c Release --no-build --logger "trx;LogFileName=$p.trx" --results-directory "$RUNNER_TEMP/out/full" > "$RUNNER_TEMP/out/$p.full.log" 2>&1
+          r=$?
+          set -e
+          echo "FULL $p exit $r"
+          grep -E '^\s+Failed |Passed!|Failed!' "$RUNNER_TEMP/out/$p.full.log" || true
+          exit "$r"
+
+      - name: Run each touched test 20 times
+        if: always()
+        run: |
+          rc=0
+          run20() {
+            f=$1; label=$2
+            p=InWorldz.Phlox.Tests
+            pass=0; fail=0
+            for i in $(seq 1 20); do
+              if dotnet test "Tests/$p/$p.csproj" -c Release --no-build --filter "$f" > "$RUNNER_TEMP/out/loop-$label-$i.log" 2>&1 \
+                 && grep -q 'Passed!' "$RUNNER_TEMP/out/loop-$label-$i.log"; then pass=$((pass+1)); else fail=$((fail+1)); grep -E '^\s+Failed |Error Message' -A1 "$RUNNER_TEMP/out/loop-$label-$i.log" || true; fi
+            done
+            echo "LOOP $label passed=$pass failed=$fail of 20"
+            if [ "$fail" -ne 0 ]; then rc=1; fi
+          }
+          run20 "FullyQualifiedName~InWorldz.Phlox.Tests.RemainingStubTests.ATouchEndPostedAsTheFloorEndsRunsAfterTheHeldTouchStart" touch-end
+          run20 "FullyQualifiedName~InWorldz.Phlox.Tests.CrossingHoldTests.ASuccessfulCrossingReleasesTheScriptsUrlsInTheRegionItLeft" crossing
+          run20 "FullyQualifiedName~InWorldz.Phlox.Tests.MasterSchedulerStopTests.EveryStopEndsTheThreadWellInsideTheJoin" master-stop
+          run20 "FullyQualifiedName~InWorldz.Phlox.Tests.ServiceCallDeferralTests+WithTheEngineClockStopped.TimeoutResumesWithTheFailureValueAndTheLateAnswerIsDropped" service-timeout
+          exit "$rc"
+
+      - name: Upload the output
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: out-${{ matrix.n }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
