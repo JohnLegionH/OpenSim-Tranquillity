@@ -55,46 +55,248 @@ public class RemainingStubTests
     // ------------------------------------------------------------------ llMinEventDelay
 
     /// <summary>
+    /// The engine clock, moved only by the test. The scheduler's floor and llGetTime
+    /// (RuntimeState.TotalRuntime) both read it, so how busy the machine is does not change a measured gap.
+    /// </summary>
+    private sealed class TestClock : IDisposable
+    {
+        private long m_now = 1_000_000;
+        private volatile bool m_stepOnRead;
+        public TestClock() => InWorldz.Phlox.Util.Clock.SetSourceForTesting(
+            () => m_stepOnRead ? (ulong)Interlocked.Increment(ref m_now) : (ulong)Interlocked.Read(ref m_now));
+        public void Advance(int ms) => Interlocked.Add(ref m_now, ms);
+        /// <summary>While on, every read of the clock moves it on 1 ms, so two reads in one pass see different times.</summary>
+        public bool StepOnRead { set => m_stepOnRead = value; }
+        public long Now => Interlocked.Read(ref m_now);
+        public void Dispose() => InWorldz.Phlox.Util.Clock.SetSourceForTesting(null);
+    }
+
+    private const string TouchTimes = @"default {
+        state_entry() { llMinEventDelay(1.0); llResetTime(); llSay(0, ""armed""); }
+        touch_start(integer n) { llSay(0, ""t="" + (string)llGetTime()); }
+    }";
+
+    private static List<float> Starts(SchedulerHarness h)
+        => h.Said.Where(s => s.StartsWith("t=")).Select(s => float.Parse(s[2..], System.Globalization.CultureInfo.InvariantCulture)).ToList();
+
+    /// <summary>Runs what the schedulers have to do now, with the clock held still.</summary>
+    private static void Settle(SchedulerHarness h)
+    {
+        for (int i = 0; i < 1000 && h.PumpOnceBusy(); i++) { }
+        h.PumpOnce();
+    }
+
+    /// <summary>
+    /// A harness without llSay's 15 ms chat sleep, which would never end while the test holds the clock still.
+    /// </summary>
+    private static SchedulerHarness NoChatSleep() => new(cfg => cfg.Configs["InWorldz.Phlox"].Set("ChatThrottle", "false"));
+
+    /// <summary>Rezzes the script and handles one touch at once, which starts the floor.</summary>
+    private static UUID ArmedAndTouchedOnce(SchedulerHarness h)
+    {
+        var item = h.RezScript(TouchTimes);
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostTouch(item);
+        Assert.True(h.PumpUntil(() => Starts(h).Count == 1), "the first touch was not handled");
+        return item;
+    }
+
+    /// <summary>Moves the clock on a millisecond at a time until that many handlers have started, 5 s at most.</summary>
+    private List<float> StepUntilStarts(SchedulerHarness h, TestClock clock, int count)
+    {
+        for (int ms = 0; ms < 5000 && Starts(h).Count < count; ms++)
+        {
+            clock.Advance(1);
+            Settle(h);
+        }
+        var times = Starts(h);
+        _out.WriteLine("touch handler starts at: " + string.Join(", ", times));
+        Assert.Equal(count, times.Count);                     // queued, not dropped
+        return times;
+    }
+
+    private static void AssertFloorBetween(List<float> times)
+    {
+        for (int i = 1; i < times.Count; i++)
+            Assert.True(times[i] - times[i - 1] >= 0.99f, $"handled {times[i] - times[i - 1]:F3}s apart; the floor is 1.0s");
+    }
+
+    /// <summary>
     /// wiki (https://wiki.secondlife.com/wiki/LlMinEventDelay): the call fixes the shortest allowed gap between handled
     /// events - a floor between handler starts, events inside the window queued. Two touch_starts posted 10 ms apart with
     /// delay=1.0 must be handled at least 1 s apart, and BOTH must be handled - nothing is dropped.
-    /// <para>
-    /// The engine holds the floor on its own clock (Clock.Now, Environment.TickCount64 by default), which
-    /// on Windows advances in 15-16 ms steps; the script reads llGetTime from DateTime.UtcNow. Measured
-    /// that way, a floor the engine kept exactly could read up to one step short of 1.0 s (0.987 s was
-    /// seen). So for this test the engine's clock is DateTime.UtcNow in whole milliseconds - the same
-    /// clock llGetTime reads - and the gap is then short of the floor by at most 1 ms of rounding.
-    /// </para>
     /// </summary>
     [Fact]
     public void TwoTouchesTenMillisecondsApartAreHandledAtLeastOneSecondApart()
     {
-        InWorldz.Phlox.Util.Clock.SetSourceForTesting(() => (ulong)(DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond));
-        try
-        {
-            using var h = new SchedulerHarness();
-            var item = h.RezScript(@"default {
-                state_entry() { llMinEventDelay(1.0); llResetTime(); llSay(0, ""armed""); }
-                touch_start(integer n) { llSay(0, ""t="" + (string)llGetTime()); }
-            }");
-            h.PumpUntil(() => h.Said.Contains("armed"));
-            Assert.Contains("armed", h.Said);
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = ArmedAndTouchedOnce(h);
 
-            h.PostTouch(item);
-            h.PumpFor(TimeSpan.FromMilliseconds(10));
-            h.PostTouch(item);
-            h.PumpFor(TimeSpan.FromSeconds(2.5));
-            h.PumpUntil(() => h.Said.Count(s => s.StartsWith("t=")) >= 2);
+        clock.Advance(10);
+        h.PostTouch(item);
+        Settle(h);
 
-            var times = h.Said.Where(s => s.StartsWith("t=")).Select(s => float.Parse(s[2..], System.Globalization.CultureInfo.InvariantCulture)).ToList();
-            _out.WriteLine("touch handler starts at: " + string.Join(", ", times));
-            Assert.Equal(2, times.Count);                     // queued, not dropped
-            Assert.True(times[1] - times[0] >= 0.99f, $"handled {times[1] - times[0]:F3}s apart; the floor is 1.0s");
-        }
-        finally
+        AssertFloorBetween(StepUntilStarts(h, clock, 2));
+    }
+
+    /// <summary>An event the floor held back starts a floor of its own, so the one behind it waits too.</summary>
+    [Fact]
+    public void AHandlerStartedForAHeldTouchStartsTheFloorAgain()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = ArmedAndTouchedOnce(h);
+
+        for (int i = 0; i < 2; i++)
         {
-            InWorldz.Phlox.Util.Clock.SetSourceForTesting(null);
+            clock.Advance(10);
+            h.PostTouch(item);
+            Settle(h);
         }
+
+        AssertFloorBetween(StepUntilStarts(h, clock, 3));
+    }
+
+    /// <summary>The floor also holds for an event that waited while the script was suspended.</summary>
+    [Fact]
+    public void ATouchQueuedWhileSuspendedStillWaitsForTheFloorOnResume()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = ArmedAndTouchedOnce(h);
+        Settle(h);
+
+        Assert.True(h.Engine.SuspendScript(item));
+        Settle(h);
+        clock.Advance(10);
+        h.PostTouch(item);
+        Settle(h);
+        Assert.True(h.Engine.ResumeScript(item));
+        Settle(h);
+
+        AssertFloorBetween(StepUntilStarts(h, clock, 2));
+    }
+
+    /// <summary>
+    /// The end of the floor can come while the script is suspended. The held event must not be started then: it
+    /// starts at resume, and that start is the one the next event's floor is counted from.
+    /// </summary>
+    [Fact]
+    public void AFloorThatEndsWhileSuspendedCountsTheNextFloorFromTheResume()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = ArmedAndTouchedOnce(h);
+
+        clock.Advance(10);
+        h.PostTouch(item);                  // held by the floor
+        Settle(h);
+        Assert.True(h.Engine.SuspendScript(item));
+        Settle(h);
+
+        clock.Advance(1500);                // the floor ends while suspended
+        Settle(h);
+        h.PostTouch(item);
+        Settle(h);
+        clock.Advance(1500);
+        Settle(h);
+        Assert.Single(Starts(h));           // nothing ran while suspended
+
+        Assert.True(h.Engine.ResumeScript(item));
+        Settle(h);
+
+        AssertFloorBetween(StepUntilStarts(h, clock, 3));
+    }
+
+    /// <summary>
+    /// llMinEventDelay is called from a handler, so a new floor counts from the next handler start on: the gap after
+    /// the handler that shortened it is the old floor, the gap after that the new one, and a held event is started
+    /// when the new floor ends rather than at a wake left from the old one.
+    /// </summary>
+    [Fact]
+    public void AShorterFloorCountsFromTheNextHandlerStart()
+    {
+        using var clock = new TestClock();
+        using var h = NoChatSleep();
+        var item = h.RezScript(@"default {
+            state_entry() { llMinEventDelay(1.0); llResetTime(); llSay(0, ""armed""); }
+            touch_start(integer n) { llSay(0, ""t="" + (string)llGetTime()); llMinEventDelay(0.2); }
+        }");
+        Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+        h.PostTouch(item);
+        Assert.True(h.PumpUntil(() => Starts(h).Count == 1), "the first touch was not handled");
+
+        for (int i = 0; i < 2; i++)
+        {
+            clock.Advance(10);
+            h.PostTouch(item);
+            Settle(h);
+        }
+
+        var times = StepUntilStarts(h, clock, 3);
+        Assert.True(times[1] - times[0] >= 0.99f, $"handled {times[1] - times[0]:F3}s apart; the floor in force was 1.0s");
+        Assert.True(times[2] - times[1] >= 0.19f, $"handled {times[2] - times[1]:F3}s apart; the floor is 0.2s");
+        Assert.True(times[2] - times[1] < 0.3f, $"handled {times[2] - times[1]:F3}s apart; the held touch waited past the 0.2s floor");
+    }
+
+    private const string TouchSequence = @"default {
+        state_entry() { llMinEventDelay(1.0); llSay(0, ""armed""); }
+        on_rez(integer p) { llSay(0, ""R""); }
+        touch_start(integer n) { llSay(0, ""S""); }
+        touch(integer n) { llSay(0, ""T""); }
+        touch_end(integer n) { llSay(0, ""E""); }
+    }";
+
+    /// <summary>
+    /// The scheduler reads the clock once to wake a script whose held event's floor has ended and again to decide
+    /// whether a newly posted event may start. A touch_end posted while the floor holds a touch_start must still run
+    /// after it when the floor ends between those two reads: the events keep the order they were posted in, and the
+    /// touch() repeat (https://wiki.secondlife.com/wiki/Touch) ends with touch_end. The clock moves 1 ms on each read
+    /// during the pass that takes the touch_end, started a few milliseconds before the floor ends, so for one of the
+    /// offsets the floor ends between the two reads.
+    /// </summary>
+    [Fact]
+    public void ATouchEndPostedAsTheFloorEndsRunsAfterTheHeldTouchStart()
+    {
+        var wrong = new List<string>();
+        for (int before = 1; before <= 8; before++)
+        {
+            using var clock = new TestClock();
+            using var h = NoChatSleep();
+            var item = h.RezScript(TouchSequence);
+            Assert.True(h.PumpUntil(() => h.Said.Contains("armed")), "the script never armed");
+            h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.ON_REZ);
+            Assert.True(h.PumpUntil(() => h.Said.Contains("R")), "on_rez was not handled");
+            long floorEnd = clock.Now + 1000;
+
+            clock.Advance(10);
+            h.PostTouch(item);                          // held by the floor on_rez started
+            Settle(h);
+            Assert.DoesNotContain("S", h.Said);
+
+            long target = floorEnd - before;
+            while (clock.Now + 10 <= target) { clock.Advance(10); Settle(h); }
+            clock.Advance((int)(target - clock.Now));
+            Settle(h);
+            Assert.DoesNotContain("S", h.Said);
+
+            h.PostEventOf(item, InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH_END);
+            clock.StepOnRead = true;
+            h.ExeWakeUpTime();                          // one pass of the execution scheduler
+            clock.StepOnRead = false;
+
+            for (int ms = 0; ms < 7000; ms += 5) { clock.Advance(5); Settle(h); }
+
+            var seq = h.Said.Where(s => s is "S" or "T" or "E").ToList();
+            string line = $"{before} ms before the floor ends: " + string.Join(" ", seq);
+            _out.WriteLine(line);
+            int s = seq.IndexOf("S"), e = seq.IndexOf("E");
+            if (s < 0 || e < 0 || s > e || seq.Count(x => x == "E") != 1 || seq.LastIndexOf("T") > e)
+                wrong.Add(line);
+        }
+        Assert.True(wrong.Count == 0, "touch_start must run before touch_end and no touch() may follow touch_end; "
+            + string.Join("; ", wrong));
     }
 
     // ------------------------------------------------------------------ profiler
