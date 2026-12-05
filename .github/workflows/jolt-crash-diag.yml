@@ -1,0 +1,98 @@
+# Copyright (c) 2026 Legion Builds
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Diagnostic only, never for a pull request: on several Linux runners, prints the CPU, runs the vehicle scenario and vehicle
+# law test projects in full with the known failures run too, then the InWorldz crash rows 20 times, and uploads the output.
+name: Jolt crash diagnostic
+
+on:
+  push:
+    branches:
+      - 'diag/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  crash:
+    name: crash ${{ matrix.os }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up .NET from global.json
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+
+      - name: Print the CPU
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cpu=$(grep -m1 '^model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')
+          { echo "cpu=$cpu"; echo "n=${{ matrix.n }}"; } | tee "$RUNNER_TEMP/out/cpu.txt"
+
+      - name: Run the two vehicle test projects in full
+        env:
+          RUN_KNOWN_FAILURES: '1'
+        run: |
+          rc=0
+          for p in Scenarios.Vehicle Vehicles; do
+            n=OpenSim.Region.PhysicsModules.Jolt.$p.Tests
+            dotnet build "Tests/$n/$n.csproj" -c Release --disable-build-servers -nodeReuse:false -p:UseSharedCompilation=false > "$RUNNER_TEMP/out/$n.build.log" 2>&1 || { echo "BUILD FAIL $n"; tail -30 "$RUNNER_TEMP/out/$n.build.log"; exit 2; }
+            set +e
+            dotnet test "Tests/$n/$n.csproj" -c Release --no-build --logger "trx;LogFileName=$n.trx" --results-directory "$RUNNER_TEMP/out/trx" --blame-hang --blame-hang-timeout 15m > "$RUNNER_TEMP/out/$n.test.log" 2>&1
+            t=$?
+            set -e
+            echo "$n exit $t"
+            grep -E "^\s*Failed |Total tests|Passed:|Failed:|Skipped:" "$RUNNER_TEMP/out/$n.test.log" || true
+            if [ "$t" -ne 0 ]; then rc=1; fi
+          done
+          exit "$rc"
+
+      - name: Run the crash rows 20 times
+        if: always()
+        env:
+          RUN_KNOWN_FAILURES: '1'
+        run: |
+          n=OpenSim.Region.PhysicsModules.Jolt.Scenarios.Vehicle.Tests
+          f='FullyQualifiedName~A_crash_stays_finite_and_adds_no_speed|FullyQualifiedName~Small_changes_to_a_crash_give_no_violent_outcome|FullyQualifiedName~A_rear_end_or_angled_crash|FullyQualifiedName~A_car_caught_on_the_ramps_crest_seam'
+          rc=0
+          for i in $(seq 1 20); do
+            set +e
+            dotnet test "Tests/$n/$n.csproj" -c Release --no-build --filter "$f" --logger "console;verbosity=detailed" > "$RUNNER_TEMP/out/crash-$i.log" 2>&1
+            t=$?
+            set -e
+            echo "repeat $i exit $t $(grep -E 'Total tests|Passed:|Failed:' "$RUNNER_TEMP/out/crash-$i.log" | tr -s ' ' | tr '\n' ' ')"
+            grep -E "^\s*Failed " "$RUNNER_TEMP/out/crash-$i.log" || true
+            if [ "$t" -ne 0 ]; then rc=1; fi
+          done
+          exit "$rc"
+
+      - name: Upload the output
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: crash-${{ matrix.os }}-${{ matrix.n }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
