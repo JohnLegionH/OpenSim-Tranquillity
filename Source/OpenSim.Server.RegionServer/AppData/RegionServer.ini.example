@@ -997,7 +997,11 @@
     ;; Module to handle offline messaging. The core module requires an external
     ;; web service to do this. See OpenSim wiki.
     ; OfflineMessageModule = OfflineMessageModule
-    ;; Or, alternatively, use this one, which works for both standalones and grids
+    ;; Or, alternatively, use this one, which works for both standalones and grids.
+    ;; On a grid, set OfflineMessageURL to the grid's offline IM service. Without OfflineMessageURL the region keeps
+    ;; the messages itself, in the database of [DatabaseService] (SQLite, MySQL or PostgreSQL), or in the one that
+    ;; StorageProvider and ConnectionString below name. If that database has no offline IM store, the region logs
+    ;; an error and runs without offline messages.
     ; OfflineMessageModule = "Offline Message Module V2"
 
     ;# {OfflineMessageURL} {OfflineMessageModule:OfflineMessageModule Offline Message Module V2:Offline Message Module V2} {URL of offline messaging service} {}
@@ -1005,9 +1009,16 @@
     ; OfflineMessageURL = ${Const|BaseURL}/Offline.php
     ; OfflineMessageURL = ${Const|PrivURL}:${Const|PrivatePort}
 
-    ;# {StorageProvider} {Offline Message Module V2:Offline Message Module V2} {DLL that provides the storage interface} {OpenSim.Data.MySQL.dll}
-    ;; For standalones, this is the storage dll.
+    ;# {StorageProvider} {Offline Message Module V2:Offline Message Module V2} {DLL that provides the storage interface} {}
+    ;; For a local store only: the storage dll and its connection string, when they are not those of
+    ;; [DatabaseService].
     ; StorageProvider = OpenSim.Data.MySQL.dll
+    ; ConnectionString = ""
+
+    ;# {MaxOfflineIMs} {Offline Message Module V2:Offline Message Module V2} {Offline messages kept per recipient} {} 25
+    ;; For a local store only: how many offline messages a user can have waiting; later ones are refused, and the
+    ;; sender is told the message was not saved. Messages older than two weeks are deleted when the region starts.
+    ; MaxOfflineIMs = 25
 
     ; Mute list handler
     ;# {MuteListModule} {MuteListModule:MuteListModule} {} {} None
@@ -1359,8 +1370,10 @@
     ;# {SensorMaxRange} {} {Sensor range} {} 96.0
     ;; Sensor settings
     ; SensorMaxRange = 96.0
-    ;# {SensorMaxResults} {} {Max sensor results returned?} {}
-    ; SensorMaxResults = 16
+    ;# {SensorMaxResults} {} {Max sensor results returned?} {} 32
+    ;; The most objects and avatars one sensor event reports, nearest first. Second Life raised its limit from 16
+    ;; to 32 in March 2024 (server release 2024-03-18).
+    ; SensorMaxResults = 32
 
     ;# {ScriptEnginesPath} {} {Path to script assemblies} {} ScriptEngines
     ;; Path to script engine assemblies
@@ -1370,7 +1383,14 @@
 
 [OSSL]
     ;# {Include-osslDefaultEnable} {} {Include file for enabling and permissions for OSSL functions} {}
-    ;; If this INI file is not included, the OSSL functions are disabled.
+    ;; Leaving this INI file out does not disable the OSSL functions. The defaults then apply: AllowOSFunctions
+    ;; is true and OSFunctionThreatLevel is VeryLow, so every os* function with a threat level of VeryLow or lower
+    ;; stays on for everyone, and the others are refused, because the file's Allow_ and Creators_ lines are gone.
+    ;; With YEngine, AllowMODFunctions and AllowLightShareFunctions default to false, so the mod* and ls* functions
+    ;; are off. If there is no [OSSL] section at all, these settings are read from the script engine's own section
+    ;; ([YEngine] or [InWorldz.Phlox]) instead.
+    ;; To turn the checked os* functions off, set AllowOSFunctions = false in this section (a few harmless ones
+    ;; are always available).
     Include-osslDefaultEnable = "config-include/osslDefaultEnable.ini"
 
 [FreeSwitchVoice]

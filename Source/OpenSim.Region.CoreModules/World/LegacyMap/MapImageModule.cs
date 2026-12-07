@@ -103,81 +103,45 @@ public class MapImageModule : IMapImageGenerator, INonSharedRegionModule
 
     public SKBitmap CreateMapTile()
     {
-        bool drawPrimVolume = true;
-        bool textureTerrain = false;
-        bool generateMaptiles = true;
-        SKBitmap mapbmp = null;
-
-        string[] configSections = new string[] { "Map", "Startup" };
-
-        drawPrimVolume
-            = Util.GetConfigVarFromSections<bool>(m_config, "DrawPrimOnMapTile", configSections, drawPrimVolume);
-        textureTerrain
-            = Util.GetConfigVarFromSections<bool>(m_config, "TextureOnMapTile", configSections, textureTerrain);
-        generateMaptiles
-            = Util.GetConfigVarFromSections<bool>(m_config, "GenerateMaptiles", configSections, generateMaptiles);
-
         try
         {
-            if (generateMaptiles)
-            {
-                if (String.IsNullOrEmpty(m_scene.RegionInfo.MaptileStaticFile))
-                {
-                    if (textureTerrain)
-                        terrainRenderer = new TexturedMapTileRenderer();
-                    else
-                        terrainRenderer = new ShadedMapTileRenderer();
+            // Size the tile to the region's terrain. A fixed 256x256 rendered only the
+            // first 65,536 of the 1,048,576 height samples a 1024x1024 varregion returns -
+            // 6.25% of the terrain - which is why this only ever showed on varregions.
+            int mapWidth = m_scene.Heightmap.Width;
+            int mapHeight = m_scene.Heightmap.Height;
 
-                    terrainRenderer.Initialise(m_scene, m_config);
+            var mapbmp = new SKBitmap(mapWidth, mapHeight);
 
-                    // The tile is rendered at full heightmap resolution (256x256 for a normal
-                    // region, e.g. 1024x1024 for a var region); WorldMapModule scales it down.
-                    mapbmp = new SKBitmap(m_scene.Heightmap.Width, m_scene.Heightmap.Height);
-                    terrainRenderer.TerrainToBitmap(mapbmp);
-
-                    if (drawPrimVolume)
-                    {
-                        SKBitmap withObjects = DrawObjectVolume(m_scene, mapbmp);
-                        if (!ReferenceEquals(withObjects, mapbmp))
-                        {
-                            mapbmp.Dispose();
-                            mapbmp = withObjects;
-                        }
-                    }
-                }
-                else
-                {
-                    try
-                    {
-                        mapbmp = SKBitmap.Decode(m_scene.RegionInfo.MaptileStaticFile);
-                    }
-                    catch (Exception)
-                    {
-                        mapbmp = null;
-                    }
-
-                    if (mapbmp == null)
-                        m_log.LogError("[MAPTILE]: Failed to load Static map image texture file: {0} for {1}",
-                            m_scene.RegionInfo.MaptileStaticFile, m_scene.Name);
-                    else
-                        m_log.LogDebug("[MAPTILE]: Static map image texture file {0} found for {1}",
-                            m_scene.RegionInfo.MaptileStaticFile, m_scene.Name);
-                }
-            }
+            // As in OpenSimulator's MapImageModule.CreateMapTile: the terrain is drawn by the
+            // textured renderer, or by the shaded one when TextureOnMapTile is false. The textured
+            // one colours land from the terrain textures, the shaded one in green by height; both
+            // paint the water colour where the terrain is below the region's water height.
+            bool textureTerrain = Util.GetConfigVarFromSections<bool>(
+                m_config, "TextureOnMapTile", new string[] { "Map", "Startup" }, false);
+            if (textureTerrain)
+                terrainRenderer = new TexturedMapTileRenderer();
             else
+                terrainRenderer = new ShadedMapTileRenderer();
+
+            terrainRenderer.Initialise(m_scene, m_config);
+            terrainRenderer.TerrainToBitmap(mapbmp);
+
+            if (m_scene?.Entities != null && m_scene.Entities.Count > 0)
             {
-                mapbmp = FetchTexture(m_scene.RegionInfo.RegionSettings.TerrainImageID);
+                mapbmp = DrawObjectVolume(m_scene, mapbmp);
             }
 
             return mapbmp;
         }
         catch (Exception ex)
         {
-            m_log.LogError("[MAPTILE]: Failed creating map tile for {0}: {1}", m_scene.Name, ex);
-            mapbmp?.Dispose();
+            m_log.LogError($"Failed creating terrain map tile: {ex}");
             return null;
         }
     }
+
+
 
     public byte[] WriteJpeg2000Image()
     {

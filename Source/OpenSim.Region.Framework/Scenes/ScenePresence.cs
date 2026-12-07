@@ -1450,6 +1450,16 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     const float PhysSkipGapDelta = 30f;
     const int PhysNumberCollisions = 30;
 
+    /// <summary>
+    /// How long the physics engine may keep the velocity an avatar crossed with while its controls have not arrived
+    /// (PhysicsActor.SetArrivalMomentum). The viewer's first AgentUpdate here carries no movement key, held or not; a held
+    /// key comes with its next one, so it gets here about a round trip and a viewer frame after the viewer is told it
+    /// arrived. The hold is the round trip, as measured on this circuit, and 0.1 s for that frame and for packets waiting
+    /// at either end; no less than 0.15 s, and no more than 0.5 s, which limits how far an avatar whose key was let go
+    /// goes on. An NPC has no circuit; its round trip reads 0, which gives the minimum.
+    /// </summary>
+    private static float ArrivalHoldSeconds(int roundTripMs) => Math.Clamp(roundTripMs / 1000f + 0.1f, 0.15f, 0.5f);
+
     // only in use as part of completemovement
     // other uses need fix
     private bool MakeRootAgent(Vector3 pos, bool isFlying, ref Vector3 lookat)
@@ -1646,7 +1656,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 // rest relative to it; handing over the old velocity would count the object's motion twice.
                 Vector3 vel = carried ? Vector3.Zero : Velocity;
                 AddToPhysicalScene(isFlying);
-                PhysicsActor?.SetMomentum(vel);
+                PhysicsActor?.SetArrivalMomentum(vel, ArrivalHoldSeconds(ControllingClient.PingTimeMS));
             }
             else
             {
@@ -2604,7 +2614,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                     IEntityTransferModule m_agentTransfer = m_scene.RequestModuleInterface<IEntityTransferModule>();
                     m_agentTransfer?.EnableChildAgents(this);
 
-                    m_lastChildUpdatesTime = Util.EnvironmentTickCount() + 10000;
+                    m_lastChildUpdatesTime = Util.EnvironmentTickCount();
                     m_lastChildAgentUpdatePosition = AbsolutePosition;
                     m_lastChildAgentCheckPosition = m_lastChildAgentUpdatePosition;
                     m_lastChildAgentUpdateDrawDistance = DrawDistance;
@@ -4417,7 +4427,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
                 m_reprioritizationLastPosition = AbsolutePosition;
                 m_reprioritizationLastDrawDistance = DrawDistance;
-                m_reprioritizationLastTime = Util.EnvironmentTickCount() + 15000; // delay it
+                m_reprioritizationLastTime = Util.EnvironmentTickCount();
 
                 m_reprioritizationBusy = false;
             }
@@ -4428,7 +4438,7 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
                 IEntityTransferModule m_agentTransfer = m_scene.RequestModuleInterface<IEntityTransferModule>();
                 m_agentTransfer?.EnableChildAgents(this);
 
-                m_lastChildUpdatesTime = Util.EnvironmentTickCount() + 10000;
+                m_lastChildUpdatesTime = Util.EnvironmentTickCount();
                 m_lastChildAgentUpdatePosition = AbsolutePosition;
                 m_lastChildAgentCheckPosition = m_lastChildAgentUpdatePosition;
                 m_lastChildAgentUpdateDrawDistance = DrawDistance;
@@ -5166,6 +5176,11 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (!IsChildAgent)
             return;
 
+        // Marks the arrival before the position is copied, so that a position update checked after this cannot
+        // overwrite it (see UpdateChildAgent(AgentPosition)). CopyFrom sets the same value again.
+        lock (m_originRegionIDAccessLock)
+            m_originRegionID = cAgentData.RegionID;
+
         CopyFrom(cAgentData);
         m_updateAgentReceivedAfterTransferEvent?.Set();
     }
@@ -5181,11 +5196,8 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         if (!IsChildAgent)
             return;
 
-        GodController.SetState(cAgentData.GodData);
-
-        RegionHandle = cAgentData.RegionHandle;
-        uint rRegionX = (uint)(RegionHandle >> 40);
-        uint rRegionY = (((uint)RegionHandle) >> 8);
+        uint rRegionX = (uint)(cAgentData.RegionHandle >> 40);
+        uint rRegionY = (((uint)cAgentData.RegionHandle) >> 8);
         uint tRegionX = m_scene.RegionInfo.RegionLocX;
         uint tRegionY = m_scene.RegionInfo.RegionLocY;
 
@@ -5195,7 +5207,22 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
 
         Vector3 offset = new(shiftx, shifty, 0f);
 
-        m_pos = cAgentData.Position + offset;
+        lock (m_originRegionIDAccessLock)
+        {
+            // The agent is on its way into this region: the region it comes from has sent its agent data here
+            // (m_originRegionID is set until MakeChildAgent clears it when the agent leaves). A position update is
+            // where the avatar was in the region it leaves; one sent just before the transfer can arrive after the
+            // agent data, and CompleteMovement then made the avatar root at that position, outside this region.
+            if (!m_originRegionID.IsZero())
+                return;
+
+            m_pos = cAgentData.Position + offset;
+        }
+
+        GodController.SetState(cAgentData.GodData);
+
+        RegionHandle = cAgentData.RegionHandle;
+
         CameraPosition = cAgentData.Center + offset;
         DrawDistance = cAgentData.Far;
 

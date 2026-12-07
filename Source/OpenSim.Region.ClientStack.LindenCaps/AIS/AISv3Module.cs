@@ -169,31 +169,43 @@ public class AISv3Module : ISharedRegionModule
         // AIS-SEC-1: the backend is bound to the agent this cap belongs to. The cap URL is unguessable, but a cap
         // that leaked (or a client of the agent's own) could otherwise name any resident's object UUID and the
         // inventory service would serve it, because it resolves by id and ignores the principal.
-        // The library handler is built first because the inventory handler answers for Library ids too: a viewer
-        // that does not recognise this grid's Library owner sends Library folder reads to InventoryAPIv3.
-        AisHandler libHandler = null;
-        if (library is not null)
-        {
-            var libraryOwner = LibraryOwnerOf(library);
-            // COPY reads from the library and writes into the agent's inventory, so the library handler carries both
-            // sides: itself as the source, the agent's inventory as the destination. AIS-SEC-1 binds that destination
-            // to the agent too, so a COPY cannot be steered into another resident's folder by its Destination header.
-            // The source backend is the library's own and stays as it is: it is read-only by construction.
-            libHandler = new AisHandler("/" + UUID.Random(), libraryOwner, new LibraryServiceBackend(library), AisMode.Library,
-                new InventoryServiceBackend(inventory, agentID, TransactionResolverFor(scene), WornAssetObserverFor(scene), AssetUseFor(scene)), agentID);
-        }
-
-        var invHandler = new AisHandler("/" + UUID.Random(), agentID, new InventoryServiceBackend(inventory, agentID, TransactionResolverFor(scene), WornAssetObserverFor(scene), AssetUseFor(scene)),
-            AisMode.Inventory, null, default, libHandler);
+        var backend = new InventoryServiceBackend(inventory, agentID, TransactionResolverFor(scene), WornAssetObserverFor(scene), AssetUseFor(scene), library);
+        var invHandler = new AisHandler("/" + UUID.Random(), agentID, backend);
         caps.RegisterSimpleHandler(CapName, invHandler, varPath: VarPath);
+        var thumbnailPath = "/" + UUID.Random();
+        // The same authority as the advertised caps: with SSL, CapsHandlers.BaseURL names SSLCommonName and the SSL
+        // port, where caps.HostName stays the plain external host name.
+        var thumbnailUrl = caps.CapsHandlers.BaseURL + thumbnailPath;
+        caps.RegisterSimpleHandler(InventoryThumbnailHandler.CapName,
+            new InventoryThumbnailHandler(thumbnailPath, thumbnailUrl, agentID, backend,
+                data =>
+                {
+                    var asset = new AssetBase(UUID.Random(), "Inventory thumbnail", (sbyte)AssetType.Texture, agentID.ToString())
+                    { Data = data };
+                    return UUID.TryParse(scene.AssetService.Store(asset), out var id) ? id : UUID.Zero;
+                },
+                data =>
+                {
+                    using var image = scene.RequestModuleInterface<IJ2KDecoder>()?.DecodeToImage(data);
+                    return image is not null && image.Width is >= 64 and <= 256 && image.Height is >= 64 and <= 256;
+                },
+                canEditTask: (task, item) => scene.CanUpdateTaskInventoryThumbnail(agentID, task, item),
+                updateTask: (task, item, thumbnail) => scene.UpdateTaskInventoryThumbnail(agentID, task, item, thumbnail)), varPath: true);
         m_log.LogDebug("[AIS]: registered {Cap} at {Path} for agent {Agent} in {Region}",
             CapName, invHandler.CapPath, agentID, scene.Name);
 
-        if (libHandler is null)
+        if (library is null)
         {
             m_log.LogWarning("[AIS]: region {Region} has no library service; {Cap} not registered", scene.Name, LibraryCapName);
             return;
         }
+        var libraryOwner = LibraryOwnerOf(library);
+        // COPY reads from the library and writes into the agent's inventory, so the library handler carries both
+        // sides: itself as the source, the agent's inventory as the destination. AIS-SEC-1 binds that destination
+        // to the agent too, so a COPY cannot be steered into another resident's folder by its Destination header.
+        // The source backend is the library's own and stays as it is: it is read-only by construction.
+        var libHandler = new AisHandler("/" + UUID.Random(), libraryOwner, new LibraryServiceBackend(library), AisMode.Library,
+            new InventoryServiceBackend(inventory, agentID, TransactionResolverFor(scene), WornAssetObserverFor(scene), AssetUseFor(scene)), agentID);
         caps.RegisterSimpleHandler(LibraryCapName, libHandler, varPath: VarPath);
         m_log.LogDebug("[AIS]: registered {Cap} at {Path} for agent {Agent} in {Region}",
             LibraryCapName, libHandler.CapPath, agentID, scene.Name);
@@ -336,13 +348,14 @@ public class AISv3Module : ISharedRegionModule
         private readonly AssetTransactionResolver m_transactions;
         private readonly WornAssetObserver m_wornAssets;
         private readonly AssetUseCheck m_assetUse;
+        private readonly ILibraryService m_library;
 
         /// <param name="ownerId">
         /// The one resident this backend serves. Zero is refused rather than defaulted: a zero owner would scope
         /// nothing, which is exactly the state AIS-SEC-1 fixed, and a quiet guard is how that state would come back.
         /// </param>
         public InventoryServiceBackend(IInventoryService service, UUID ownerId,
-            AssetTransactionResolver transactions = null, WornAssetObserver wornAssets = null, AssetUseCheck assetUse = null)
+            AssetTransactionResolver transactions = null, WornAssetObserver wornAssets = null, AssetUseCheck assetUse = null, ILibraryService library = null)
         {
             m_service = service ?? throw new ArgumentNullException(nameof(service));
             if (ownerId.IsZero())
@@ -351,6 +364,7 @@ public class AISv3Module : ISharedRegionModule
             m_transactions = transactions;
             m_wornAssets = wornAssets;
             m_assetUse = assetUse;
+            m_library = library;
         }
 
         /// <summary>The resident whose inventory this is, and the only principal this class ever passes down.</summary>
@@ -434,6 +448,53 @@ public class AISv3Module : ISharedRegionModule
             var owned = new List<InventoryItemBase>(found.Length);
             foreach (var item in found) if (IsOwned(item)) owned.Add(item);
             return owned;
+        }
+
+        /// <summary>
+        /// The agent's own items, plus a library item a link of theirs points at. Library clothing is not in the
+        /// agent's inventory, so <see cref="GetItems"/> cannot see it, and a worn library item then comes back as
+        /// a link with no target: the viewer lists it as a blank row. The library is the only extra source, so
+        /// another resident's item is still absent, and a library link is not followed.
+        /// </summary>
+        public IReadOnlyList<InventoryItemBase> GetLinkTargets(UUID agentId, IReadOnlyList<UUID> itemIds)
+        {
+            var owned = GetItems(agentId, itemIds);
+            if (m_library is null || !IsCaller(agentId) || itemIds is null || itemIds.Count == 0) return owned;
+
+            var have = new HashSet<UUID>();
+            foreach (var item in owned) have.Add(item.ID);
+            var missing = new List<UUID>();
+            foreach (var id in itemIds)
+                if (!id.IsZero() && have.Add(id)) missing.Add(id);
+            if (missing.Count == 0) return owned;
+
+            // LibraryService.GetMultipleItems leaves unknown ids out and answers null when it finds none.
+            var fromLibrary = m_library.GetMultipleItems(missing.ToArray());
+            if (fromLibrary is null || fromLibrary.Length == 0) return owned;
+
+            var withLibrary = new List<InventoryItemBase>(owned);
+            foreach (var item in fromLibrary)
+            {
+                if (item is null || !missing.Contains(item.ID)) continue;
+                if (item.AssetType == (int)AssetType.Link || item.AssetType == (int)AssetType.LinkFolder) continue;
+                withLibrary.Add(item);
+            }
+            return withLibrary;
+        }
+
+        public InventoryFolderBase GetFolderLinkTarget(UUID agentId, UUID folderId)
+        {
+            if (!IsCaller(agentId)) return null;
+            var owned = GetFolder(agentId, folderId);
+            if (owned is not null || m_library is null) return owned;
+            if (m_library.LibraryRootFolder?.ID == folderId) return m_library.LibraryRootFolder;
+            return m_library.GetAllFolders().TryGetValue(folderId, out var folder) ? folder : null;
+        }
+
+        public IReadOnlyList<InventoryItemBase> GetOrphanedItems(UUID agentId)
+        {
+            if (!IsCaller(agentId)) return Array.Empty<InventoryItemBase>();
+            return (m_service.GetOrphanedItems(m_ownerId) ?? []).Where(IsOwned).ToList();
         }
 
         public IReadOnlyList<InventoryFolderBase> GetInventorySkeleton(UUID agentId)
