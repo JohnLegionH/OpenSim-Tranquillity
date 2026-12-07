@@ -8,7 +8,6 @@
 using System.Text;
 using SLua.ScriptEngine.Bindings;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace SLua.ScriptEngine.Tests;
 

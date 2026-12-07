@@ -26,11 +26,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using NUnit.Framework;
+using Xunit;
 
 namespace osWebRtcVoice.Tests
 {
-    [TestFixture]
     public class VoiceInterfaceAssemblyListTests
     {
         private const string Interface = "IWebRtcVoiceService";
@@ -41,7 +40,7 @@ namespace osWebRtcVoice.Tests
             while (dir != null && !(Directory.Exists(Path.Combine(dir.FullName, "Source"))
                                     && Directory.Exists(Path.Combine(dir.FullName, "Addons"))))
                 dir = dir.Parent;
-            Assert.That(dir, Is.Not.Null, "could not find the repository root from " + AppContext.BaseDirectory);
+            Assert.True(dir != null, "could not find the repository root from " + AppContext.BaseDirectory);
             return dir.FullName;
         }
 
@@ -85,13 +84,13 @@ namespace osWebRtcVoice.Tests
         private static List<string> ListedInTheRegionProject(string root, out string projectPath)
         {
             projectPath = Path.Combine(root, "Source", "OpenSim.Server.RegionServer", "OpenSim.Server.RegionServer.csproj");
-            Assert.That(File.Exists(projectPath), $"the region project is missing at {projectPath}");
+            Assert.True(File.Exists(projectPath), $"the region project is missing at {projectPath}");
             return Regex.Matches(File.ReadAllText(projectPath), @"<VoiceInterfaceAssembly\s+Include=""([^""]+)""\s*/>")
                         .Select(m => m.Groups[1].Value)
                         .ToList();
         }
 
-        [Test]
+        [Fact]
         public void TheRegionProjectListsEveryAssemblyThatNamesTheVoiceServiceInterface()
         {
             string root = RepoRoot();
@@ -100,20 +99,20 @@ namespace osWebRtcVoice.Tests
                              .Where(a => a != null)
                              .ToHashSet(StringComparer.Ordinal);
 
-            Assert.That(fromSource, Is.Not.Empty, "the scan found no source naming " + Interface);
+            Assert.True(fromSource.Count > 0, "the scan found no source naming " + Interface);
 
             List<string> listed = ListedInTheRegionProject(root, out string projectPath);
-            Assert.That(listed, Is.Not.Empty,
+            Assert.True(listed.Count > 0,
                 $"{projectPath} has no <VoiceInterfaceAssembly> items; the publish-time guard has nothing to check");
 
-            Assert.That(listed.OrderBy(x => x, StringComparer.Ordinal),
-                Is.EqualTo(fromSource.OrderBy(x => x, StringComparer.Ordinal)),
+            Assert.True(listed.OrderBy(x => x, StringComparer.Ordinal)
+                    .SequenceEqual(fromSource.OrderBy(x => x, StringComparer.Ordinal)),
                 "the VoiceInterfaceAssembly list and the assemblies whose source names " + Interface + " have diverged. "
                 + "Listed: " + string.Join(", ", listed.OrderBy(x => x, StringComparer.Ordinal))
                 + " | from source: " + string.Join(", ", fromSource.OrderBy(x => x, StringComparer.Ordinal)));
         }
 
-        [Test]
+        [Fact]
         public void EveryListedAssemblyIsReachableFromTheRegionProjectsReferences()
         {
             string root = RepoRoot();
@@ -141,7 +140,7 @@ namespace osWebRtcVoice.Tests
             }
 
             foreach (string assembly in listed)
-                Assert.That(reached, Does.Contain(assembly),
+                Assert.True(reached.Contains(assembly),
                     $"{assembly} is listed for the publish guard but nothing in the region project's "
                     + "ProjectReference graph pulls it in, so the publish will not contain it (this is exactly the "
                     + "WebRtcVoiceServiceModule bug)");

@@ -19,7 +19,6 @@ using OpenSim.Framework;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Tests.Common;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace OpenSim.Region.Framework.RegionStore.Tests;
 
