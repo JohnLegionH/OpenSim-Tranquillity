@@ -15,7 +15,7 @@ namespace SLua.ScriptEngine
 {
     /// <summary>
     /// Conversions between the values that cross the native boundary and the types ILSLSystemAPI takes and returns. A wrong
-    /// argument throws an ArgumentException that names the function and the argument; the host entry turns it into a script
+    /// argument throws a ScriptArgumentException that names the function and the argument; the host entry turns it into a script
     /// error. LSL integers are 32 bits and LSL floats are 32-bit (a double beyond their range becomes infinity). A key is a
     /// string in ILSLSystemAPI and inside a list, as it is in Phlox, so a key element of a list comes back as a string element.
     /// </summary>
@@ -25,7 +25,7 @@ namespace SLua.ScriptEngine
         public static void Arity(ReadOnlySpan<Value> a, int count, string function)
         {
             if (a.Length < count)
-                throw new ArgumentException($"missing argument #{a.Length + 1} to '{function}' (expected {count}, got {a.Length})");
+                throw new ScriptArgumentException($"missing argument #{a.Length + 1} to '{function}' (expected {count}, got {a.Length})");
         }
 
         // ---- script to API ----
@@ -118,7 +118,7 @@ namespace SLua.ScriptEngine
                     case Vector3 vec: items[k] = Of(vec); break;
                     case Quaternion rot: items[k] = Of(rot); break;
                     default:
-                        throw new ArgumentException("a list returned by the script function holds an element that is not an integer, float, string, vector or rotation ("
+                        throw new ScriptArgumentException("a list returned by the script function holds an element that is not an integer, float, string, vector or rotation ("
                             + (members[k]?.GetType().Name ?? "null") + ")");
                 }
             }
@@ -129,7 +129,7 @@ namespace SLua.ScriptEngine
 
         private static Value At(ReadOnlySpan<Value> a, int i, string function)
         {
-            if (i >= a.Length) throw new ArgumentException($"missing argument #{i + 1} to '{function}'");
+            if (i >= a.Length) throw new ScriptArgumentException($"missing argument #{i + 1} to '{function}'");
             return a[i];
         }
 
@@ -152,9 +152,9 @@ namespace SLua.ScriptEngine
                 case Bindings.ValueType.Vector: return new Vector3(item.X, item.Y, item.Z);
                 case Bindings.ValueType.Rotation: return new Quaternion(item.X, item.Y, item.Z, item.W);
                 case Bindings.ValueType.List:
-                    throw new ArgumentException($"bad argument #{i + 1} to '{function}' (a list cannot hold a list)");
+                    throw new ScriptArgumentException($"bad argument #{i + 1} to '{function}' (a list cannot hold a list)");
                 default:
-                    throw new ArgumentException($"bad argument #{i + 1} to '{function}' (a list cannot hold {Name(item.Type)})");
+                    throw new ScriptArgumentException($"bad argument #{i + 1} to '{function}' (a list cannot hold {Name(item.Type)})");
             }
         }
 
@@ -167,8 +167,8 @@ namespace SLua.ScriptEngine
             return (int)n;
         }
 
-        private static ArgumentException Wrong(int i, string function, string expected, Value got) =>
-            new ArgumentException($"bad argument #{i + 1} to '{function}' ({expected} expected, got {Name(got.Type)})");
+        private static ScriptArgumentException Wrong(int i, string function, string expected, Value got) =>
+            new ScriptArgumentException($"bad argument #{i + 1} to '{function}' ({expected} expected, got {Name(got.Type)})");
 
         private static string Name(Bindings.ValueType t) => t switch
         {

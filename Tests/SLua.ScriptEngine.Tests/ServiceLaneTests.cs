@@ -293,7 +293,11 @@ public class ServiceLaneTests
         Assert.True(rig.PumpUntil(() => rig.H.FaultedScripts.Count > 0), Diag(rig));
 
         Assert.Same(s, rig.H.FaultedScripts.Single());
-        Assert.Contains("lane boom", s.FaultMessage);
+        // The script's owner is told in plain words; the exception's own text stays out of it.
+        Assert.Contains("host function failed", s.FaultMessage);
+        Assert.DoesNotContain("lane boom", s.FaultMessage);
+        Assert.DoesNotContain("InvalidOperationException", s.FaultMessage);
+        Assert.Contains(rig.H.Log.Errors, l => l.Contains("lane boom"));
         Assert.Empty(Marks(rig, s));
     }
 

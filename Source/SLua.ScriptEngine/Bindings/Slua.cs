@@ -322,7 +322,7 @@ static unsafe class HostEntry
                 // A function the engine cannot run yet, and a refusal of the script functions, say so in their own words. Any other failure
                 // is an exception of the server's own, which can name paths or database text: the script gets a plain message and the
                 // region log gets the whole exception.
-                string text = e is SLua.ScriptEngine.FunctionUnavailableException ? e.Message : ScriptDenial(e);
+                string text = e is SLua.ScriptEngine.FunctionUnavailableException or SLua.ScriptEngine.ScriptArgumentException ? e.Message : ScriptDenial(e);
                 if (text == null)
                 {
                     text = "host function failed (details are in the region log)";

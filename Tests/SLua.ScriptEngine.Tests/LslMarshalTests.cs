@@ -201,8 +201,8 @@ public class LslMarshalTests
     [Fact]
     public void AListHoldingAListIsRejectedBothWays()
     {
-        Assert.Throws<ArgumentException>(() => LslMarshal.List(One(Value.List(Value.List(Value.Int(1)))), 0, "List2String"));
-        Assert.Throws<ArgumentException>(() => LslMarshal.Of(new LSLList(new object[] { new LSLList() })));
+        Assert.Throws<ScriptArgumentException>(() => LslMarshal.List(One(Value.List(Value.List(Value.Int(1)))), 0, "List2String"));
+        Assert.Throws<ScriptArgumentException>(() => LslMarshal.Of(new LSLList(new object[] { new LSLList() })));
     }
 
     [Fact]
@@ -222,7 +222,7 @@ public class LslMarshalTests
     [Fact]
     public void AWrongTypeIsAnErrorThatNamesTheFunctionAndTheArgument()
     {
-        var e = Assert.Throws<ArgumentException>(() => LslMarshal.Int(new[] { Value.Int(0), Value.Str("x") }, 1, "Say"));
+        var e = Assert.Throws<ScriptArgumentException>(() => LslMarshal.Int(new[] { Value.Int(0), Value.Str("x") }, 1, "Say"));
         Assert.Contains("Say", e.Message);
         Assert.Contains("#2", e.Message);
         Assert.Contains("integer", e.Message);
@@ -231,13 +231,13 @@ public class LslMarshalTests
     [Fact]
     public void AVectorParameterRejectsARotation()
     {
-        Assert.Throws<ArgumentException>(() => LslMarshal.Vector(One(Value.Rot(1, 2, 3, 4)), 0, "VecMag"));
+        Assert.Throws<ScriptArgumentException>(() => LslMarshal.Vector(One(Value.Rot(1, 2, 3, 4)), 0, "VecMag"));
     }
 
     [Fact]
     public void TooFewArgumentsIsAnErrorAndExtraArgumentsAreIgnored()
     {
-        var e = Assert.Throws<ArgumentException>(() => LslMarshal.Arity(new[] { Value.Int(0) }, 2, "Say"));
+        var e = Assert.Throws<ScriptArgumentException>(() => LslMarshal.Arity(new[] { Value.Int(0) }, 2, "Say"));
         Assert.Contains("Say", e.Message);
         LslMarshal.Arity(new[] { Value.Int(0), Value.Str("x"), Value.Int(9) }, 2, "Say");
     }

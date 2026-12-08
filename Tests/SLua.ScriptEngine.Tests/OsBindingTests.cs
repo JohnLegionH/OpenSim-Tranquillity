@@ -165,7 +165,7 @@ public class OsBindingTests
     public void TwoSignaturesOfTheSameScoreAreAnErrorNamingTheFunctionAndBoth()
     {
         OsFunction f = Function("osFoo", ("void", new[] { "key", "string" }), ("void", new[] { "string", "key" }));
-        var e = Assert.Throws<ArgumentException>(() => OsBindings.Pick(f, new[] { Value.Str("a"), Value.Str("b") }));
+        var e = Assert.Throws<ScriptArgumentException>(() => OsBindings.Pick(f, new[] { Value.Str("a"), Value.Str("b") }));
         Assert.Contains("osFoo", e.Message);
         Assert.Contains("osFoo(key, string)", e.Message);
         Assert.Contains("osFoo(string, key)", e.Message);
@@ -175,11 +175,11 @@ public class OsBindingTests
     public void ACallNoSignatureTakesIsAnErrorNamingTheFunctionAndWhatItTakes()
     {
         OsFunction f = Function("osTeleportAgent", ("void", new[] { "string", "string", "vector", "vector" }), ("void", new[] { "string", "vector", "vector" }));
-        var wrongCount = Assert.Throws<ArgumentException>(() => OsBindings.Pick(f, new[] { Value.Str("a") }));
+        var wrongCount = Assert.Throws<ScriptArgumentException>(() => OsBindings.Pick(f, new[] { Value.Str("a") }));
         Assert.Contains("osTeleportAgent", wrongCount.Message);
         Assert.Contains("osTeleportAgent(string, vector, vector)", wrongCount.Message);
         Assert.Contains("(string)", wrongCount.Message); // what it was given
-        var wrongType = Assert.Throws<ArgumentException>(() => OsBindings.Pick(f, new[] { Value.Str("a"), Value.Int(1), Value.Int(2) }));
+        var wrongType = Assert.Throws<ScriptArgumentException>(() => OsBindings.Pick(f, new[] { Value.Str("a"), Value.Int(1), Value.Int(2) }));
         Assert.Contains("osTeleportAgent", wrongType.Message);
         Assert.Contains("(string, integer, integer)", wrongType.Message);
     }
@@ -188,7 +188,7 @@ public class OsBindingTests
     public void AFunctionWithOneSignatureNamesItsOwnMistakeToo()
     {
         OsFunction f = Function("osSHA256", ("string", new[] { "string" }));
-        var e = Assert.Throws<ArgumentException>(() => OsBindings.Pick(f, new[] { Value.Vec(1, 2, 3) }));
+        var e = Assert.Throws<ScriptArgumentException>(() => OsBindings.Pick(f, new[] { Value.Vec(1, 2, 3) }));
         Assert.Contains("osSHA256", e.Message);
     }
 }

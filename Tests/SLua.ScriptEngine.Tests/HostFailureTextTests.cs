@@ -14,8 +14,9 @@ namespace SLua.ScriptEngine.Tests;
 /// <summary>
 /// A host function that fails with an exception of the server's own (a file, a database, a socket) must not hand that exception's type,
 /// message or stack to the script or to its owner: they can carry server paths or SQL text. The script sees a plain message; the
-/// whole exception goes to the region log.
+/// whole exception goes to the region log. Serial with the other engine tests: the warm-up they share is process-wide.
 /// </summary>
+[Collection("native-library")]
 public class HostFailureTextTests
 {
     private const string Secret = "injected failure at /srv/example/private/store.db";

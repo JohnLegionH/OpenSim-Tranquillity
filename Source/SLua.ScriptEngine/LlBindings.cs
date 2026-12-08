@@ -157,7 +157,7 @@ namespace SLua.ScriptEngine
                     continue; // not a number: the marshalling reports it as it does for any argument
                 long n = v.Type == Bindings.ValueType.Int ? v.I : (long)v.N;
                 if (n == 0)
-                    throw new ArgumentException("passed 0 when a 1-based index was expected");
+                    throw new ScriptArgumentException("passed 0 when a 1-based index was expected");
                 shifted[at] = n > 0 ? Value.Int(n - 1) : Value.Int(n);
             }
             return shifted;

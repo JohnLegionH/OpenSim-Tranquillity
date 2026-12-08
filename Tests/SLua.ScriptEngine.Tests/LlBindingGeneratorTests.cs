@@ -263,7 +263,7 @@ public class LlBindingGeneratorTests
         Assert.NotEmpty(LlBindings.All);
         BoundFunction say = LlBindings.All.Single(f => f.ApiName == "llStringLength");
         var (api, fake) = FakeLslApi.Create();
-        var e = Assert.Throws<ArgumentException>(() => say.Call(new ScriptContext(null, api), new Value[0]));
+        var e = Assert.Throws<ScriptArgumentException>(() => say.Call(new ScriptContext(null, api), new Value[0]));
         Assert.Contains("StringLength", e.Message);
         Assert.Empty(fake.Calls);
     }

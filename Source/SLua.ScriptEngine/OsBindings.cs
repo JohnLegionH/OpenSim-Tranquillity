@@ -41,7 +41,7 @@ namespace SLua.ScriptEngine
         /// wins and two of equal total are an error. A script's number that has no fraction also reaches an integer and a
         /// boolean reaches an integer, with a score of 1, which keeps SLua's own number type from deciding a call.
         /// </summary>
-        /// <exception cref="ArgumentException">No signature fits, or two fit equally well; the message names the function.</exception>
+        /// <exception cref="ScriptArgumentException">No signature fits, or two fit equally well; the message names the function.</exception>
         internal static BoundFunction Pick(OsFunction function, ReadOnlySpan<Value> args)
         {
             BoundFunction best = null, tied = null;
@@ -62,9 +62,9 @@ namespace SLua.ScriptEngine
                 else if (score == bestScore) tied = candidate;
             }
             if (best == null)
-                throw new ArgumentException($"{function.ApiName}: no signature takes ({Given(args)}); it takes {Signatures(function)}");
+                throw new ScriptArgumentException($"{function.ApiName}: no signature takes ({Given(args)}); it takes {Signatures(function)}");
             if (tied != null)
-                throw new ArgumentException($"{function.ApiName}: the arguments ({Given(args)}) fit {Describe(function.ApiName, best)} and {Describe(function.ApiName, tied)} equally well");
+                throw new ScriptArgumentException($"{function.ApiName}: the arguments ({Given(args)}) fit {Describe(function.ApiName, best)} and {Describe(function.ApiName, tied)} equally well");
             return best;
         }
 
