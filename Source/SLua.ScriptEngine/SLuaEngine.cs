@@ -655,6 +655,8 @@ namespace SLua.ScriptEngine
                 return;
             }
 
+            AfterScriptAdded?.Invoke(ready.ItemID);
+
             StartInfo start;
             lock (m_starts) m_starts.TryGetValue(ready.ItemID, out start);
             if (m_stateStore != null && ready.AssetID != UUID.Zero)
@@ -699,6 +701,16 @@ namespace SLua.ScriptEngine
             {
                 scheduler.Remove(replaced.Script);
                 m_contexts.TryRemove(replaced.Script.Id, out _);
+            }
+
+            // The item may have been taken out while this thread was making the script (the region's remove found no record to drop).
+            // The record is visible now, so a remove from here on drops it; one that came before is seen here and the script goes unstarted.
+            if (!IsTracking(ready.ItemID))
+            {
+                DropRecord(ready.ItemID);
+                UnloadApi(ready.ItemID);
+                m_chat?.Listens.Forget(ready.ItemID);
+                return;
             }
 
             m_policy?.Resync(ready.ItemID); // closes the window between the decision above and the record being visible
@@ -957,6 +969,9 @@ namespace SLua.ScriptEngine
             m_contexts.TryRemove(record.Script.Id, out _);
             ForgetEventFlags(record);
         }
+
+        /// <summary>Called on the loader's thread once the scheduler has the script and before the engine records it; a test removes the item here.</summary>
+        internal Action<UUID> AfterScriptAdded;
 
         /// <summary>The scheduler's record of the item's script, or null; for the status command and the tests.</summary>
         internal SchedulerScript SchedulerScriptFor(UUID itemID) => RecordOf(itemID)?.Script;
