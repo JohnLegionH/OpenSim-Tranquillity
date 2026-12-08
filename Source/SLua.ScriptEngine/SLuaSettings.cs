@@ -6,6 +6,7 @@
  */
 
 using System;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using Nini.Config;
@@ -13,9 +14,10 @@ using Nini.Config;
 namespace SLua.ScriptEngine
 {
     /// <summary>
-    /// The settings in the engine's configuration section. The section is absent from the shipped defaults, so
-    /// a stock install does not load the engine. Every default is the value used when the key is not set; none of
-    /// them changes how another engine behaves.
+    /// The settings in the engine's configuration section. The shipped defaults carry the section with Enabled = false,
+    /// so a stock install does not load the engine, and list every key below with its default. A value that is not a
+    /// number, or is outside the range the key allows, is logged once and the default is used. Every default is the value
+    /// used when the key is not set; none of them changes how another engine behaves.
     /// </summary>
     internal sealed class SLuaSettings
     {
@@ -23,7 +25,6 @@ namespace SLua.ScriptEngine
         public const int MemoryLimitCeilingKiB = 128;
 
         private static readonly string[] WatchdogModes = { "default", "resident", "threaded" };
-        private static readonly string[] LogLevels = { "debug", "info", "warn", "error" };
         private static readonly string[] DeferralModes = { "auto", "always", "never" };
         private static readonly string[] NotecardPauses = { "sl", "halcyon" };
 
@@ -76,7 +77,19 @@ namespace SLua.ScriptEngine
 
         /// <summary>How long the engine waits between those tries, in milliseconds (StateLoadRetryDelayMs).</summary>
         public int StateLoadRetryDelayMs { get; private set; } = 500;
+
+        /// <summary>How many more times a failed write of saved state is tried (StateWriteRetries).</summary>
+        public int StateWriteRetries { get; private set; } = 3;
+
+        /// <summary>The wait before the first retry of a failed write in milliseconds; each retry waits twice as long (StateWriteRetryDelayMs).</summary>
+        public int StateWriteRetryDelayMs { get; private set; } = 250;
+
+        /// <summary>Days a row of saved state that was set aside is kept before it is removed; 0 keeps every one (StateSetAsideKeepDays).</summary>
+        public int StateSetAsideKeepDays { get; private set; } = 30;
         public bool CompileCache { get; private set; } = true;
+
+        /// <summary>The most the compile cache keeps on disk, in megabytes; the entries used longest ago are removed to stay within it. 0 keeps every entry (CompileCacheMaxMegabytes).</summary>
+        public int CompileCacheMaxMegabytes { get; private set; } = 256;
 
         /// <summary>Compile the script API's code on a background thread when the engine starts, once per process.</summary>
         public bool WarmUp { get; private set; } = true;
@@ -86,9 +99,6 @@ namespace SLua.ScriptEngine
 
         public int ServiceCallThreads { get; private set; } = 4;
         public int ServiceCallTimeoutMs { get; private set; } = 35000;
-
-        /// <summary>Intended lowest native log level to forward to the region log: "debug", "info", "warn" or "error". The value is parsed and validated, but nothing reads it yet: the native library's log output is not filtered by it.</summary>
-        public string NativeLogLevel { get; private set; } = "warn";
 
         public bool ResetThrottle { get; private set; } = true;
         public bool ChatThrottle { get; private set; } = true;
@@ -126,28 +136,31 @@ namespace SLua.ScriptEngine
             s.ScriptEnginesPath = string.IsNullOrWhiteSpace(path) ? "ScriptEngines" : path;
             s.StateRoot = Path.Combine(s.ScriptEnginesPath, EngineIdentity.EngineName);
 
-            s.WorkerThreads = Math.Max(1, c.GetInt("WorkerThreads", s.WorkerThreads));
+            s.WorkerThreads = ReadInt(c, "WorkerThreads", s.WorkerThreads, 1, 64, log);
             s.SchedulerThreadPriority = ReadPriority(c, s.SchedulerThreadPriority, log);
-            s.QuantaMs = Positive(c, "QuantaMs", s.QuantaMs, log);
+            s.QuantaMs = ReadDouble(c, "QuantaMs", s.QuantaMs, 0.1, 1000.0, log);
             s.Watchdog = ReadChoice(c, "Watchdog", s.Watchdog, WatchdogModes, log);
             s.MemoryLimitKiB = ReadMemoryLimit(c, log);
-            s.MinTimerInterval = Math.Max(0.0, c.GetDouble("MinTimerInterval", s.MinTimerInterval));
-            s.MaxEventQueue = Math.Max(1, c.GetInt("MaxEventQueue", s.MaxEventQueue));
+            s.MinTimerInterval = ReadDouble(c, "MinTimerInterval", s.MinTimerInterval, 0.0, 3600.0, log);
+            s.MaxEventQueue = ReadInt(c, "MaxEventQueue", s.MaxEventQueue, 1, 100000, log);
             s.EventFrontOfRing = c.GetBoolean("EventFrontOfRing", s.EventFrontOfRing);
             s.ClaimHeaderlessScripts = c.GetBoolean("ClaimHeaderlessScripts", s.ClaimHeaderlessScripts);
-            s.KillAfterPunishments = Math.Max(1, c.GetInt("KillAfterPunishments", s.KillAfterPunishments));
-            s.StateSaveIntervalMs = Math.Max(1, c.GetInt("StateSaveIntervalMs", s.StateSaveIntervalMs));
+            s.KillAfterPunishments = ReadInt(c, "KillAfterPunishments", s.KillAfterPunishments, 1, 100000, log);
+            s.StateSaveIntervalMs = ReadInt(c, "StateSaveIntervalMs", s.StateSaveIntervalMs, 100, 3600000, log);
             s.SaveScriptState = c.GetBoolean("SaveScriptState", s.SaveScriptState);
             s.ErrorRateLimit = c.GetBoolean("ErrorRateLimit", s.ErrorRateLimit);
-            s.ErrorQuietSeconds = Math.Max(0.05, c.GetDouble("ErrorQuietSeconds", s.ErrorQuietSeconds));
-            s.StateLoadRetries = Math.Max(0, c.GetInt("StateLoadRetries", s.StateLoadRetries));
-            s.StateLoadRetryDelayMs = Math.Max(0, c.GetInt("StateLoadRetryDelayMs", s.StateLoadRetryDelayMs));
+            s.ErrorQuietSeconds = ReadDouble(c, "ErrorQuietSeconds", s.ErrorQuietSeconds, 0.05, 86400.0, log);
+            s.StateLoadRetries = ReadInt(c, "StateLoadRetries", s.StateLoadRetries, 0, 100, log);
+            s.StateLoadRetryDelayMs = ReadInt(c, "StateLoadRetryDelayMs", s.StateLoadRetryDelayMs, 0, 60000, log);
+            s.StateWriteRetries = ReadInt(c, "StateWriteRetries", s.StateWriteRetries, 0, 20, log);
+            s.StateWriteRetryDelayMs = ReadInt(c, "StateWriteRetryDelayMs", s.StateWriteRetryDelayMs, 0, 60000, log);
+            s.StateSetAsideKeepDays = ReadInt(c, "StateSetAsideKeepDays", s.StateSetAsideKeepDays, 0, 36500, log);
             s.CompileCache = c.GetBoolean("CompileCache", s.CompileCache);
+            s.CompileCacheMaxMegabytes = ReadInt(c, "CompileCacheMaxMegabytes", s.CompileCacheMaxMegabytes, 0, 1048576, log);
             s.WarmUp = c.GetBoolean("WarmUp", s.WarmUp);
             s.ServiceCallDeferral = ReadChoice(c, "ServiceCallDeferral", s.ServiceCallDeferral, DeferralModes, log);
-            s.ServiceCallThreads = Math.Max(1, c.GetInt("ServiceCallThreads", s.ServiceCallThreads));
-            s.ServiceCallTimeoutMs = Math.Max(1, c.GetInt("ServiceCallTimeoutMs", s.ServiceCallTimeoutMs));
-            s.NativeLogLevel = ReadChoice(c, "NativeLogLevel", s.NativeLogLevel, LogLevels, log);
+            s.ServiceCallThreads = ReadInt(c, "ServiceCallThreads", s.ServiceCallThreads, 1, 64, log);
+            s.ServiceCallTimeoutMs = ReadInt(c, "ServiceCallTimeoutMs", s.ServiceCallTimeoutMs, 100, 3600000, log);
 
             s.ResetThrottle = c.GetBoolean("ResetThrottle", s.ResetThrottle);
             s.ChatThrottle = c.GetBoolean("ChatThrottle", s.ChatThrottle);
@@ -176,12 +189,27 @@ namespace SLua.ScriptEngine
             return fallback;
         }
 
-        private static double Positive(IConfig c, string key, double fallback, IEngineLog log)
+        /// <summary>A whole number key: a value that is not a number, or outside the range, is logged once and the default is used.</summary>
+        private static int ReadInt(IConfig c, string key, int fallback, int min, int max, IEngineLog log)
         {
-            double value = c.GetDouble(key, fallback);
-            if (value > 0.0)
+            if (!c.Contains(key))
+                return fallback;
+            string text = c.GetString(key, "").Trim();
+            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) && value >= min && value <= max)
                 return value;
-            log.Warn($"[{EngineIdentity.ConfigSection}] {key} = {value} must be above zero; using {fallback}");
+            log.Warn($"[{EngineIdentity.ConfigSection}] {key} = '{text}' is not a whole number from {min} to {max}; using {fallback}");
+            return fallback;
+        }
+
+        /// <summary>As <see cref="ReadInt"/>, for a number with a fraction.</summary>
+        private static double ReadDouble(IConfig c, string key, double fallback, double min, double max, IEngineLog log)
+        {
+            if (!c.Contains(key))
+                return fallback;
+            string text = c.GetString(key, "").Trim();
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && value >= min && value <= max)
+                return value;
+            log.Warn($"[{EngineIdentity.ConfigSection}] {key} = '{text}' is not a number from {min.ToString(CultureInfo.InvariantCulture)} to {max.ToString(CultureInfo.InvariantCulture)}; using {fallback.ToString(CultureInfo.InvariantCulture)}");
             return fallback;
         }
 
@@ -198,13 +226,7 @@ namespace SLua.ScriptEngine
 
         private static int ReadMemoryLimit(IConfig c, IEngineLog log)
         {
-            int value = c.GetInt("MemoryLimitKiB", MemoryLimitCeilingKiB);
-            if (value > MemoryLimitCeilingKiB)
-            {
-                log.Warn($"[{EngineIdentity.ConfigSection}] MemoryLimitKiB = {value} is above the {MemoryLimitCeilingKiB} KiB ceiling; using {MemoryLimitCeilingKiB}");
-                return MemoryLimitCeilingKiB;
-            }
-            return Math.Max(1, value);
+            return ReadInt(c, "MemoryLimitKiB", MemoryLimitCeilingKiB, 1, MemoryLimitCeilingKiB, log);
         }
     }
 }

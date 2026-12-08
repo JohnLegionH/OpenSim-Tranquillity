@@ -347,6 +347,8 @@ namespace SLua.ScriptEngine
             m_scheduler = null;
             try { scheduler?.Dispose(); }
             catch (Exception e) { m_log.Error("The scripts could not be stopped and saved at shutdown: " + e.Message); }
+            if (scheduler != null && scheduler.StragglerWorkers > 0)
+                m_log.Warn($"{scheduler.StragglerWorkers} script worker(s) did not stop in time, so the saved state of their scripts may be out of date");
             CloseStateStore();
         }
 
@@ -369,7 +371,12 @@ namespace SLua.ScriptEngine
             try
             {
                 string file = Path.Combine(m_settings.StateRoot, "state", "script_state.db");
-                m_ownedStateStore = new SqliteStateStore(file, EngineIdentity.EngineName, m_log, 5000);
+                m_ownedStateStore = new SqliteStateStore(file, EngineIdentity.EngineName, m_log, 5000, new StateStoreOptions
+                {
+                    WriteRetries = m_settings.StateWriteRetries,
+                    WriteRetryDelayMs = m_settings.StateWriteRetryDelayMs,
+                    SetAsideKeepDays = m_settings.StateSetAsideKeepDays,
+                });
                 m_stateStore = m_ownedStateStore;
                 m_store = m_ownedStateStore;
                 m_log.Info("Saved script state: " + file);
@@ -408,7 +415,7 @@ namespace SLua.ScriptEngine
         private static IScriptLoader DefaultLoader(SLuaSettings settings, IEngineLog log, Scene scene)
         {
             CompileCache cache = settings.CompileCache
-                ? new CompileCache(CompileCache.DirectoryFor(settings), CompileCache.MakeStamp(Host.Version(), BoundFunctionHash), log)
+                ? new CompileCache(CompileCache.DirectoryFor(settings), CompileCache.MakeStamp(Host.Version(), BoundFunctionHash), log, settings.CompileCacheMaxMegabytes * 1024L * 1024L)
                 : null;
             var compiler = new ScriptCompiler(null, null, log, cache);
             return new ScriptLoader(compiler, new SceneTextSource(scene.AssetService), log, ownsCompiler: true);

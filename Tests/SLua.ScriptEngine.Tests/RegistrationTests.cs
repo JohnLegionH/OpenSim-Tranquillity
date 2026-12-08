@@ -150,16 +150,18 @@ public class RegistrationTests
     }
 
     [Fact]
-    public void TheRegionServerDefaultsCarryNoSectionForTheEngine()
+    public void TheRegionServerDefaultsCarryTheSectionForTheEngineSwitchedOff()
     {
         string dir = AppContext.BaseDirectory;
         while (dir != null && !File.Exists(Path.Combine(dir, "Tranquillity.sln")))
             dir = Path.GetDirectoryName(dir);
         Assert.NotNull(dir);
 
-        string[] defaults = Directory.GetFiles(Path.Combine(dir, "Source", "OpenSim.Server.RegionServer"), "*.ini", SearchOption.AllDirectories);
-        Assert.NotEmpty(defaults);
-        foreach (string file in defaults)
-            Assert.DoesNotContain("[" + EngineIdentity.ConfigSection + "]", File.ReadAllText(file));
+        string file = Path.Combine(dir, "Source", "OpenSim.Server.RegionServer", "AppData", "RegionServerDefaults.ini");
+        var source = new Nini.Config.IniConfigSource(file);
+
+        Assert.NotNull(source.Configs[EngineIdentity.ConfigSection]);
+        Assert.False(source.Configs[EngineIdentity.ConfigSection].GetBoolean("Enabled", true));
+        Assert.False(SLuaSettings.Read(source, new RecordingLog()).Enabled);
     }
 }

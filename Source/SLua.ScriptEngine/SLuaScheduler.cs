@@ -17,8 +17,6 @@ namespace SLua.ScriptEngine
     /// </summary>
     internal sealed class SLuaScheduler : IDisposable
     {
-        private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(5);
-
         private readonly SchedulerOptions m_options;
         private readonly ScriptWorker[] m_workers;
         private readonly object m_lock = new object();
@@ -193,6 +191,13 @@ namespace SLua.ScriptEngine
             {
                 ScriptWorker worker = pair.Key;
                 var group = pair.Value;
+                if (m_options.RunThreads && worker.Unavailable)
+                {
+                    // A worker that has failed or is stopping would never run the command, and the caller would wait out the whole timeout
+                    // for it. Its scripts have no entry, as for a script that could not be captured now.
+                    done.Signal();
+                    continue;
+                }
                 Action capture = () =>
                 {
                     try
@@ -216,6 +221,9 @@ namespace SLua.ScriptEngine
             return new System.Collections.Generic.Dictionary<long, byte[]>(results);
         }
 
+        /// <summary>How many workers did not stop within the wait when the scheduler was disposed.</summary>
+        public int StragglerWorkers { get; private set; }
+
         /// <summary>Stops every worker, waiting up to five seconds for each, and frees the scripts, images and VMs.</summary>
         public void Dispose()
         {
@@ -225,8 +233,10 @@ namespace SLua.ScriptEngine
                     return;
                 m_disposed = true;
             }
+            var wait = TimeSpan.FromMilliseconds(Math.Max(0, m_options.StopWaitMs));
             foreach (ScriptWorker w in m_workers)
-                w.Stop(StopWait);
+                if (!w.Stop(wait))
+                    StragglerWorkers++;
         }
     }
 }

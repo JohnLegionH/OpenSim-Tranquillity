@@ -40,6 +40,7 @@ namespace SLua.ScriptEngine
         private readonly int m_index;
         private readonly SchedulerOptions m_options;
         private readonly IEngineLog m_log;
+        private readonly FailureLog m_failures;
         private readonly ConcurrentQueue<Action> m_commands = new ConcurrentQueue<Action>();
         private readonly ManualResetEventSlim m_signal = new ManualResetEventSlim(false);
         private readonly ManualResetEventSlim m_stopSignal = new ManualResetEventSlim(false);
@@ -89,6 +90,7 @@ namespace SLua.ScriptEngine
             m_index = index;
             m_options = options;
             m_log = options.Log;
+            m_failures = new FailureLog(m_log, () => m_options.Clock.Now);
             if (options.RunThreads)
             {
                 m_thread = new Thread(Loop, StackBytes)
@@ -105,6 +107,9 @@ namespace SLua.ScriptEngine
 
         /// <summary>True once the worker has stopped for good after too many failed passes; it takes no more scripts.</summary>
         public bool Failed => m_failed;
+
+        /// <summary>True when the worker has failed or been asked to stop, so a command handed to it would not be run.</summary>
+        public bool Unavailable => m_failed || m_stop;
 
         /// <summary>Scripts assigned to this worker and not removed; the scheduler picks the worker with the fewest.</summary>
         public int ScriptCount => Volatile.Read(ref m_scriptCount);
@@ -146,7 +151,7 @@ namespace SLua.ScriptEngine
 
         /// <summary>
         /// Runs passes. A pass that throws is a crash: the worker waits the restart delay and carries on, and after
-        /// the allowed number of crashes it stops for good and reports once. This is the rule of Phlox's master
+        /// the allowed number of crashes in a row it stops for good and reports once. This is the rule of Phlox's master
         /// scheduler (a restart after one second, at most ten times).
         /// </summary>
         private void Loop()
@@ -163,6 +168,7 @@ namespace SLua.ScriptEngine
                     {
                         m_options.BeforePass?.Invoke(m_index, Interlocked.Read(ref m_passes) + 1);
                         more = DoWork(m_options.Clock.Now);
+                        crashes = 0; // the count is of failures in a row: a pass that completes starts it over
                     }
                     catch (Exception e)
                     {
@@ -254,7 +260,20 @@ namespace SLua.ScriptEngine
                 s.InRing = false;
                 if (s.State == ScriptRunState.Runnable)
                 {
-                    RunTurn(s);
+                    try
+                    {
+                        m_options.BeforeTurn?.Invoke(s);
+                        RunTurn(s);
+                    }
+                    catch (Exception e)
+                    {
+                        // The turn failed outside the script's own code. Left alone the script would be runnable and in no queue, and the
+                        // worker would count a crash for every pass that meets it, so the script is stopped and its owner is told.
+                        m_log?.Error($"script {s.ItemId}: its turn failed and the script is stopped: {e}");
+                        SchedulerScript.Current = null;
+                        try { Fault(s, FaultKind.Unknown, "the script engine failed while running this script"); }
+                        catch (Exception fault) { m_log?.Error($"script {s.ItemId}: the failure could not be recorded: {fault.Message}"); }
+                    }
                     Reschedule(s);
                 }
                 if (i + 1 < turns && Stopwatch.GetTimestamp() - passStart >= budget)
@@ -816,6 +835,7 @@ namespace SLua.ScriptEngine
             long start = Stopwatch.GetTimestamp();
             long runTicks = 0;
             SchedulerScript.Current = s;
+            s.HostLog = m_failures;
             s.Dispatching = dispatching;
             s.WaitRequested = false;
             s.AskedSeconds = 0;
@@ -845,8 +865,9 @@ namespace SLua.ScriptEngine
             }
             catch (Exception e)
             {
-                m_log?.Error($"script {s.Id} failed inside the runtime: {e.Message}");
-                Fault(s, FaultKind.Unknown, "internal error: " + e.Message);
+                // The owner is told a plain message: the exception can name server paths or database text. The log has all of it.
+                m_failures.Error(s.FailureKey, $"script {s.Id} failed inside the runtime: {e}");
+                Fault(s, FaultKind.Unknown, "internal error (details are in the region log)");
                 return;
             }
             finally
@@ -1351,7 +1372,7 @@ namespace SLua.ScriptEngine
         // ---- stopping ----
 
         /// <summary>Stops the thread (or, with no thread, frees everything on the caller's thread).</summary>
-        internal void Stop(TimeSpan wait)
+        internal bool Stop(TimeSpan wait)
         {
             m_stop = true;
             m_signal.Set();
@@ -1359,10 +1380,14 @@ namespace SLua.ScriptEngine
             if (m_thread == null)
             {
                 Cleanup();
-                return;
+                return true;
             }
             if (m_thread != Thread.CurrentThread && !m_thread.Join(wait))
-                m_log?.Error($"worker {m_index} did not stop within {wait.TotalSeconds:0} s; its virtual machine is left as it is");
+            {
+                m_log?.Error($"worker {m_index} did not stop within {wait.TotalSeconds:0.###} s; its virtual machine is left as it is and the state of its scripts may not be saved");
+                return false;
+            }
+            return true;
         }
 
         private void Cleanup()

@@ -122,8 +122,8 @@ public class SensorAndHttpTests
             Assert.True(rig.Engine.PostScriptEvent(item, "changed", new object[] { 1 }));
             Heard(rig, item, "armed");
         }
-        Assert.NotEmpty(Sensors(rig, reset));
-        Assert.NotEmpty(Sensors(rig, unload));
+        Assert.True(SchedulerHarness.WaitFor(() => Sensors(rig, reset).Length > 0), "the first script's sensor was not set");
+        Assert.True(SchedulerHarness.WaitFor(() => Sensors(rig, unload).Length > 0), "the second script's sensor was not set");
 
         rig.Scene.EventManager.TriggerScriptReset(rig.LocalId, reset);
         rig.Scene.EventManager.TriggerRemoveScript(rig.LocalId, unload);

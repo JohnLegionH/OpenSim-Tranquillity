@@ -46,6 +46,8 @@ public class EngineSavedExtrasTests
                 var dp = new DetectParams { Key = UUID.Random(), Name = "Test User" };
                 dp.SurfaceTouchArgs = new OpenSim.Framework.SurfaceTouchEventArgs { FaceIndex = 4 };
                 Assert.True(rig.Engine.PostObjectEvent(rig.LocalId, new EventParams("touch_start", new object[] { 1 }, new[] { dp })));
+                // Posting hands the event to the script's worker; the region must stop only once the touch is in the script's queue.
+                Assert.True(SchedulerHarness.WaitFor(() => rig.Engine.SchedulerScriptFor(item).QueuedEvents == 1), "the touch did not reach the script's queue");
             } // the region stops with the touch still queued
             Assert.True(store.Flush());
         }

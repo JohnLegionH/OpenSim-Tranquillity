@@ -135,7 +135,8 @@ public class SchedulerFairnessTests
         using var h = new SchedulerHarness(memoryLimit: 16 * 1024);
         SchedulerScript hog = h.AddAndStart("local t = {} for i = 1, 1000000 do t[i] = i end");
         SchedulerScript good = h.AddAndStart(Yielder);
-        h.Passes(5);
+        // Pump until both have happened, rather than for a fixed number of passes.
+        Assert.True(h.PumpAdvancing(() => hog.State == ScriptRunState.Faulted && h.CountOf(good) >= 5), "the hog was not faulted, or the other script did not carry on");
 
         Assert.Equal(ScriptRunState.Faulted, hog.State);
         Assert.Equal(FaultKind.OutOfMemory, hog.Fault);

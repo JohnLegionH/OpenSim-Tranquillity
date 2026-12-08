@@ -105,6 +105,8 @@ public class EngineStatusTests
         for (int i = 0; i < 3; i++)
             rig.PostProbe(item, 10 + i);
 
+        // Posting hands each event to the script's worker, so the status shows the three a moment later.
+        Assert.True(SchedulerHarness.WaitFor(() => LineOf(rig, item).Contains("queued 3")), LineOf(rig, item));
         string line = LineOf(rig, item);
 
         Assert.Contains("paused: Core", line);

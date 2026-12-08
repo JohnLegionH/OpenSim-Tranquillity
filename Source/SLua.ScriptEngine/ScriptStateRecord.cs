@@ -216,12 +216,13 @@ namespace SLua.ScriptEngine
                 record.SleepLeft = r.ReadDouble();
                 record.MinEventDelay = r.ReadDouble();
                 record.NextEventIn = r.ReadDouble();
+                var limits = new DecodeLimits();
                 int events = r.ReadInt32();
-                CheckCount(events, r);
+                CheckCount(events, r, MinEventBytes, limits);
                 for (int i = 0; i < events; i++)
-                    record.Events.Add(new SavedEvent { EventIndex = r.ReadInt32(), Args = ReadValues(r), Detected = ReadDetected(r) });
+                    record.Events.Add(new SavedEvent { EventIndex = r.ReadInt32(), Args = ReadValues(r, limits), Detected = ReadDetected(r, limits) });
                 int listens = r.ReadInt32();
-                CheckCount(listens, r);
+                CheckCount(listens, r, MinListenBytes, limits);
                 for (int i = 0; i < listens; i++)
                 {
                     record.Listens.Add(new ActiveListen
@@ -237,12 +238,12 @@ namespace SLua.ScriptEngine
                     });
                 }
                 int misc = r.ReadInt32();
-                CheckCount(misc, r);
+                CheckCount(misc, r, MinMiscBytes, limits);
                 for (int i = 0; i < misc; i++)
                 {
                     var m = new SavedMisc { Key = r.ReadInt32() };
                     int count = r.ReadInt32();
-                    CheckCount(count, r);
+                    CheckCount(count, r, 1, limits);
                     m.Values = new object[count];
                     for (int j = 0; j < count; j++)
                         m.Values[j] = ReadObject(r);
@@ -254,7 +255,7 @@ namespace SLua.ScriptEngine
                 record.PermsExperience = ReadText(r);
                 record.PermsUnverified = r.ReadBoolean();
                 int native = r.ReadInt32();
-                CheckCount(native, r);
+                CheckCount(native, r, 1, null);
                 record.Native = r.ReadBytes(native);
                 if (record.Native.Length != native)
                     throw new EndOfStreamException();
@@ -263,7 +264,7 @@ namespace SLua.ScriptEngine
                     throw new EndOfStreamException();
                 return RecordReading.Ok;
             }
-            catch (Exception e) when (e is EndOfStreamException || e is IOException || e is ArgumentException || e is FormatException || e is OverflowException)
+            catch (Exception e) when (e is EndOfStreamException || e is IOException || e is ArgumentException || e is FormatException || e is OverflowException || e is OutOfMemoryException)
             {
                 record = null;
                 problem = "it was cut short or damaged (" + e.GetType().Name + ")";
@@ -271,11 +272,45 @@ namespace SLua.ScriptEngine
             }
         }
 
-        /// <summary>A count read from the bytes cannot be more than the bytes left, which stops a damaged length from asking for memory.</summary>
-        private static void CheckCount(int count, BinaryReader r)
+        /// <summary>Nested lists deeper than this are not read: each level is a recursive call, so a record of nothing but nested lists could end the process with a stack overflow.</summary>
+        internal const int MaxValueDepth = 64;
+
+        /// <summary>
+        /// The most events, listens, attributes, values and detected objects one record can hold. A value in memory is many times the size of
+        /// its byte on the wire, so the bytes left alone do not bound what a count asks for; this does.
+        /// </summary>
+        internal const int MaxItemsPerRecord = 1 << 20;
+
+        // The fewest bytes one item takes on the wire; a count is checked against the bytes left at this size per item.
+        private const int MinEventBytes = 9;      // event index, argument count, detected flag
+        private const int MinListenBytes = 17;    // handle, channel, four text flags, inactive flag, regex bitfield
+        private const int MinMiscBytes = 8;       // key, value count
+        private const int MinDetectedBytes = 140; // four text flags and the fixed numbers of a detected record
+        private const int MinValueBytes = 1;      // the type byte
+
+        /// <summary>What a read has used up: the nesting depth now and the items counted so far in the record.</summary>
+        private sealed class DecodeLimits
         {
-            if (count < 0 || count > r.BaseStream.Length - r.BaseStream.Position)
+            public int Depth;
+            public int Items;
+        }
+
+        /// <summary>
+        /// A count read from the bytes must fit in the bytes left at <paramref name="minBytesEach"/> per item, and, when the items are counted
+        /// against <paramref name="limits"/>, must keep the record's item total within <see cref="MaxItemsPerRecord"/>. Called before the
+        /// array or list for the count is made, so a damaged length cannot ask for memory.
+        /// </summary>
+        private static void CheckCount(int count, BinaryReader r, int minBytesEach, DecodeLimits limits)
+        {
+            long left = r.BaseStream.Length - r.BaseStream.Position;
+            if (count < 0 || (long)count * minBytesEach > left)
                 throw new FormatException("a length is larger than the record");
+            if (limits != null)
+            {
+                limits.Items += count;
+                if (limits.Items > MaxItemsPerRecord || limits.Items < 0)
+                    throw new FormatException("the record holds more items than a script can have saved");
+            }
         }
 
         /// <summary>True when the value is of a kind <see cref="SavedMisc"/> can hold: nothing, text, a whole number, a decimal number or a flag.</summary>
@@ -346,12 +381,12 @@ namespace SLua.ScriptEngine
             }
         }
 
-        private static DetectedRecord[] ReadDetected(BinaryReader r)
+        private static DetectedRecord[] ReadDetected(BinaryReader r, DecodeLimits limits)
         {
             if (!r.ReadBoolean())
                 return null;
             int count = r.ReadInt32();
-            CheckCount(count, r);
+            CheckCount(count, r, MinDetectedBytes, limits);
             var list = new DetectedRecord[count];
             for (int i = 0; i < count; i++)
             {
@@ -399,15 +434,15 @@ namespace SLua.ScriptEngine
                 WriteValue(w, v);
         }
 
-        private static Value[] ReadValues(BinaryReader r)
+        private static Value[] ReadValues(BinaryReader r, DecodeLimits limits)
         {
             int count = r.ReadInt32();
-            CheckCount(count, r);
+            CheckCount(count, r, MinValueBytes, limits);
             if (count == 0)
                 return Array.Empty<Value>();
             var values = new Value[count];
             for (int i = 0; i < count; i++)
-                values[i] = ReadValue(r);
+                values[i] = ReadValue(r, limits);
             return values;
         }
 
@@ -443,7 +478,7 @@ namespace SLua.ScriptEngine
             }
         }
 
-        private static Value ReadValue(BinaryReader r)
+        private static Value ReadValue(BinaryReader r, DecodeLimits limits)
         {
             var type = (Bindings.ValueType)r.ReadByte();
             switch (type)
@@ -456,7 +491,12 @@ namespace SLua.ScriptEngine
                 case Bindings.ValueType.Key: return Value.Key(ReadText(r));
                 case Bindings.ValueType.Vector: return Value.Vec(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
                 case Bindings.ValueType.Rotation: return Value.Rot(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-                case Bindings.ValueType.List: return Value.List(ReadValues(r));
+                case Bindings.ValueType.List:
+                    if (++limits.Depth > MaxValueDepth)
+                        throw new FormatException("lists are nested deeper than a script can save");
+                    Value list = Value.List(ReadValues(r, limits));
+                    limits.Depth--;
+                    return list;
                 default: throw new FormatException("an unknown value type " + (int)type);
             }
         }

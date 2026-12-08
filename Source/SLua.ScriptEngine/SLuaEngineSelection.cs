@@ -48,7 +48,7 @@ namespace SLua.ScriptEngine
         /// </summary>
         internal static bool BeginsWithSluaMarker(string source)
         {
-            ReadOnlySpan<char> text = source.AsSpan().TrimStart();
+            ReadOnlySpan<char> text = source.AsSpan().TrimStart().TrimStart('\uFEFF').TrimStart();
             if (!text.StartsWith(SluaMarker, StringComparison.OrdinalIgnoreCase))
                 return false;
             return text.Length == SluaMarker.Length || char.IsWhiteSpace(text[SluaMarker.Length]);

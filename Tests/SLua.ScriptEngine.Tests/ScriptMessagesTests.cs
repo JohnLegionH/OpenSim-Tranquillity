@@ -152,6 +152,21 @@ public class KillSettingTests
     [Fact]
     public void TheKillLimitCanBeSet() => Assert.Equal(5, Read("5").KillAfterPunishments);
 
-    [Fact]
-    public void AKillLimitBelowOneIsRaisedToOneSoTheRuleCannotBeSwitchedOffByAccident() => Assert.Equal(1, Read("0").KillAfterPunishments);
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    public void AKillLimitOfZeroOrLessIsLoggedOnceAndTheDefaultUsed(string value)
+    {
+        var log = new RecordingLog();
+        var source = new IniConfigSource();
+        IConfig config = source.AddConfig(EngineIdentity.ConfigSection);
+        config.Set("Enabled", "true");
+        config.Set("KillAfterPunishments", value);
+
+        SLuaSettings settings = SLuaSettings.Read(source, log);
+
+        Assert.Equal(20, settings.KillAfterPunishments);
+        Assert.Single(log.Warnings);
+        Assert.Contains("KillAfterPunishments", log.Warnings.Single());
+    }
 }

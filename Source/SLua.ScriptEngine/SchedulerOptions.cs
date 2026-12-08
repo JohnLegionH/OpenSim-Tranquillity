@@ -150,6 +150,12 @@ namespace SLua.ScriptEngine
         /// <summary>Tests only: called on the worker's thread at the start of each pass with the worker's index and the pass number; it may throw to fail the pass.</summary>
         internal Action<int, long> BeforePass { get; set; }
 
+        /// <summary>For a test: called with the script just before its turn runs, on the worker's thread; it may throw.</summary>
+        internal Action<SchedulerScript> BeforeTurn { get; set; }
+
+        /// <summary>How long stopping the scheduler waits for each worker to finish, in milliseconds.</summary>
+        internal int StopWaitMs { get; set; } = 5000;
+
         /// <summary>Tests only: returns the result of a plain step in place of the runtime's, or null to run the step.</summary>
         internal Func<SchedulerScript, StepResult?> StepOverride { get; set; }
     }

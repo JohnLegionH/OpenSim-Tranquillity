@@ -183,13 +183,16 @@ public class SourceGuardTests
     [Fact]
     public void ACompileThatThrowsSomethingUnexpectedIsAnErrorAndTheThreadCarriesOn()
     {
-        using var compiler = new ScriptCompiler(null, (t, l) => t.Contains("boom") ? throw new InvalidOperationException("native blew up") : FakeAsset);
+        var log = new RecordingLog();
+        using var compiler = new ScriptCompiler(null, (t, l) => t.Contains("boom") ? throw new InvalidOperationException("native blew up") : FakeAsset, log);
         CompileResult bad = compiler.Compile(Lsl("        boom"));
         Assert.False(bad.Success);
         CompileError e = Assert.Single(bad.Errors);
         Assert.Contains("not a script error", e.Message);
-        Assert.Contains("InvalidOperationException", e.Message);
-        Assert.DoesNotContain("native blew up", e.Message); // the detail stays in the log, not the resident's editor
+        // Neither the exception's type nor its text reaches the resident's editor; the log has both.
+        Assert.DoesNotContain("InvalidOperationException", e.Message);
+        Assert.DoesNotContain("native blew up", e.Message);
+        Assert.Contains(log.Errors, l => l.Contains("InvalidOperationException") && l.Contains("native blew up"));
 
         Assert.True(compiler.Compile(Lsl("        ok")).Success);
     }
