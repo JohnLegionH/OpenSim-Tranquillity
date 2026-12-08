@@ -550,6 +550,7 @@ namespace SLua.ScriptEngine
 
             m_store?.Loading(itemID); // saves of the item count again (a change of engine stopped them: DiscardSavedScriptState)
             lock (m_tracked) m_tracked[itemID] = localID;
+            ForgetRemovedWithObject(itemID);
             lock (m_starts) m_starts[itemID] = new StartInfo { StartParam = startParam, PostOnRez = postOnRez, StateSource = stateSource };
 
             SceneObjectPart part = m_scene?.GetSceneObjectPart(localID);
@@ -1006,6 +1007,19 @@ namespace SLua.ScriptEngine
                 if (!m_removedWithObject.TryGetValue(group.UUID, out HashSet<UUID> items))
                     m_removedWithObject[group.UUID] = items = new HashSet<UUID>();
                 items.Add(itemID);
+            }
+        }
+
+        /// <summary>
+        /// A script that is rezzed again (saved, or reset into its prim) is running once more: its row no longer waits for its object to
+        /// leave the scene, so a crossing or a detach of the object does not take the state of the running script.
+        /// </summary>
+        private void ForgetRemovedWithObject(UUID itemID)
+        {
+            lock (m_removedWithObject)
+            {
+                foreach (HashSet<UUID> items in m_removedWithObject.Values)
+                    items.Remove(itemID);
             }
         }
 
