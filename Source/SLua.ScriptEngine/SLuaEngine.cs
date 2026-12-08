@@ -1572,7 +1572,19 @@ namespace SLua.ScriptEngine
 
         // ---- the module's interface ----
 
-        public bool HasSavedScriptState(UUID itemID, UUID assetID) => HasCarried(itemID, assetID) || m_store.HasSavedState(itemID, assetID);
+        public bool HasSavedScriptState(UUID itemID, UUID assetID)
+        {
+            if (HasCarried(itemID, assetID))
+                return true;
+            if (m_store is SqliteStateStore sqlite)
+            {
+                bool held = sqlite.HasSavedState(itemID, assetID, out bool readFailed);
+                // A database that cannot be read keeps the scripts this engine already runs, and claims no other: the region gives a
+                // script with no saved state elsewhere to whichever engine says yes, so answering yes for every item would take them all.
+                return readFailed ? IsTracking(itemID) || RecordOf(itemID) != null : held;
+            }
+            return m_store.HasSavedState(itemID, assetID);
+        }
 
         /// <summary>
         /// The region changed the item's engine (Scene.SetScriptEngine), after asking this engine to let the script go: the
