@@ -238,6 +238,7 @@ public class EngineChoiceHookTests
         using var store = new SqliteStateStore(db, "SLua");
         store.Save(item, asset, new byte[] { 1 });
         store.Delete(item);
+        store.Loading(item); // the script loads again; a save before that is the removed script's
         store.Save(item, asset, new byte[] { 2 });
         Assert.True(store.HasSavedState(item, asset));
         Assert.True(store.Flush());

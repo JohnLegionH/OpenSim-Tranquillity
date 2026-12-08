@@ -173,7 +173,7 @@ namespace SLua.ScriptEngine
         {
             lock (m_discarded)
             {
-                if (m_discarded.Contains(itemId))
+                if (m_discarded.ContainsKey(itemId))
                     return; // state of the copy from before an engine change (Discard), captured before that copy stopped
                 m_pending[itemId] = (assetId, state);
                 Enqueue(new Write { Kind = WriteKind.Save, ItemId = itemId, AssetId = assetId, State = state });
@@ -181,18 +181,27 @@ namespace SLua.ScriptEngine
         }
 
         // Items whose engine changed (Discard) and that have not loaded here since (Loading). As Phlox's StateManager.Discard.
-        private readonly HashSet<UUID> m_discarded = new HashSet<UUID>();
+        private readonly Dictionary<UUID, LinkedListNode<UUID>> m_discarded = new Dictionary<UUID, LinkedListNode<UUID>>();
+        private readonly LinkedList<UUID> m_discardedOrder = new LinkedList<UUID>(); // oldest first, so the bound lets go the oldest mark
+
+        /// <summary>The most removed items whose late saves are still refused; the oldest mark is let go beyond it.</summary>
+        internal const int MaxRememberedRemovals = 1024;
+
+        /// <summary>How many removed items are remembered now.</summary>
+        internal int RememberedRemovals { get { lock (m_discarded) return m_discarded.Count; } }
 
         /// <summary>
         /// Queues the removal of this engine's row for the item (the script was deleted). Until the removal is written the item
         /// reports no state: its pending entry is an empty marker, which no read takes for state, so a check right after the
-        /// call does not read the old row from the database. A later save replaces the marker.
+        /// call does not read the old row from the database. A save of the item that arrives after this call is dropped, as a worker
+        /// that was partway through a save pass can still hand over the removed script's state; the item saves again once it
+        /// loads here (<see cref="Loading"/>).
         /// </summary>
         public void Delete(UUID itemID)
         {
             lock (m_discarded)
             {
-                m_discarded.Remove(itemID); // the item left its prim: no later load of it here would clear the mark
+                Mark(itemID); // a worker may still be saving the script that was removed; its save is dropped until the item loads here again
                 QueueRemoval(itemID);
             }
         }
@@ -206,7 +215,7 @@ namespace SLua.ScriptEngine
         {
             lock (m_discarded)
             {
-                m_discarded.Add(itemID);
+                Mark(itemID);
                 QueueRemoval(itemID);
             }
         }
@@ -214,7 +223,26 @@ namespace SLua.ScriptEngine
         /// <summary>The engine takes the item again: its saves are kept from now on.</summary>
         public void Loading(UUID itemID)
         {
-            lock (m_discarded) m_discarded.Remove(itemID);
+            lock (m_discarded) Unmark(itemID);
+        }
+
+        // Called with the m_discarded lock held. The list of marks is bounded: the window in which a worker can still hand over a
+        // removed script's state is short, so only the most recent removals matter.
+        private void Mark(UUID itemID)
+        {
+            Unmark(itemID);
+            m_discarded[itemID] = m_discardedOrder.AddLast(itemID);
+            while (m_discarded.Count > MaxRememberedRemovals)
+            {
+                m_discarded.Remove(m_discardedOrder.First.Value);
+                m_discardedOrder.RemoveFirst();
+            }
+        }
+
+        private void Unmark(UUID itemID)
+        {
+            if (m_discarded.Remove(itemID, out LinkedListNode<UUID> node))
+                m_discardedOrder.Remove(node);
         }
 
         private void QueueRemoval(UUID itemID)
