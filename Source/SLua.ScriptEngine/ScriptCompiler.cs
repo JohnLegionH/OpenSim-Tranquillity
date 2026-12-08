@@ -32,7 +32,7 @@ namespace SLua.ScriptEngine
 
         private readonly CompileLimits m_limits;
         private readonly NativeCompile m_native;
-        private readonly IEngineLog m_log;
+        private readonly FailureLog m_failures;
         private readonly CompileCache m_cache;
 
         // The native compiler runs on one dedicated thread with a large fixed stack, never on the caller's thread.
@@ -48,11 +48,11 @@ namespace SLua.ScriptEngine
             public readonly TaskCompletionSource<byte[]> Done = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        public ScriptCompiler(CompileLimits limits = null, NativeCompile native = null, IEngineLog log = null, CompileCache cache = null)
+        public ScriptCompiler(CompileLimits limits = null, NativeCompile native = null, IEngineLog log = null, CompileCache cache = null, Func<double> clock = null)
         {
             m_limits = limits ?? new CompileLimits();
             m_native = native ?? Host.Compile;
-            m_log = log;
+            m_failures = new FailureLog(log, clock);
             m_cache = cache;
         }
 
@@ -130,7 +130,7 @@ namespace SLua.ScriptEngine
             catch (Exception e) when (e is not ObjectDisposedException)
             {
                 // Not a mistake in the script. The resident is told it was not the script; the detail goes to the log.
-                m_log?.Error("the compiler failed on a script: " + e);
+                m_failures.Error("compile " + text.GetHashCode(), "the compiler failed on a script: " + e);
                 return Failed(language, new CompileError(0,
                     "compiler error (not a script error); reported to the grid operator"));
             }

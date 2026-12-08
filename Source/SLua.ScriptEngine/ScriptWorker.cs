@@ -40,6 +40,7 @@ namespace SLua.ScriptEngine
         private readonly int m_index;
         private readonly SchedulerOptions m_options;
         private readonly IEngineLog m_log;
+        private readonly FailureLog m_failures;
         private readonly ConcurrentQueue<Action> m_commands = new ConcurrentQueue<Action>();
         private readonly ManualResetEventSlim m_signal = new ManualResetEventSlim(false);
         private readonly ManualResetEventSlim m_stopSignal = new ManualResetEventSlim(false);
@@ -89,6 +90,7 @@ namespace SLua.ScriptEngine
             m_index = index;
             m_options = options;
             m_log = options.Log;
+            m_failures = new FailureLog(m_log, () => m_options.Clock.Now);
             if (options.RunThreads)
             {
                 m_thread = new Thread(Loop, StackBytes)
@@ -816,7 +818,7 @@ namespace SLua.ScriptEngine
             long start = Stopwatch.GetTimestamp();
             long runTicks = 0;
             SchedulerScript.Current = s;
-            s.HostLog = m_log;
+            s.HostLog = m_failures;
             s.Dispatching = dispatching;
             s.WaitRequested = false;
             s.AskedSeconds = 0;
@@ -847,7 +849,7 @@ namespace SLua.ScriptEngine
             catch (Exception e)
             {
                 // The owner is told a plain message: the exception can name server paths or database text. The log has all of it.
-                m_log?.Error($"script {s.Id} failed inside the runtime: {e}");
+                m_failures.Error(s.FailureKey, $"script {s.Id} failed inside the runtime: {e}");
                 Fault(s, FaultKind.Unknown, "internal error (details are in the region log)");
                 return;
             }
