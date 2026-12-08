@@ -157,6 +157,21 @@ public class StateStoreWriteFailureTests
         Assert.Equal("bad", store.RejectedReason(item));
     }
 
+    [Fact]
+    public void ASaveThatArrivesAfterTheStoreIsClosedIsLoggedOnceAsAWarning()
+    {
+        using var dir = new TempFolder();
+        var log = new RecordingLog();
+        SqliteStateStore store = NewStore(dir, log, new StateStoreOptions());
+        store.Dispose();
+
+        store.Save(UUID.Random(), UUID.Random(), new byte[] { 1 });
+        store.Save(UUID.Random(), UUID.Random(), new byte[] { 2 });
+
+        Assert.Single(log.Warnings);
+        Assert.Contains("closed", log.Warnings.Single());
+    }
+
     private static SLuaSettings Read(Action<IConfig> set, out RecordingLog log)
     {
         var source = new IniConfigSource();

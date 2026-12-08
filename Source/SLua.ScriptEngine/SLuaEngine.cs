@@ -347,6 +347,8 @@ namespace SLua.ScriptEngine
             m_scheduler = null;
             try { scheduler?.Dispose(); }
             catch (Exception e) { m_log.Error("The scripts could not be stopped and saved at shutdown: " + e.Message); }
+            if (scheduler != null && scheduler.StragglerWorkers > 0)
+                m_log.Warn($"{scheduler.StragglerWorkers} script worker(s) did not stop in time, so the saved state of their scripts may be out of date");
             CloseStateStore();
         }
 

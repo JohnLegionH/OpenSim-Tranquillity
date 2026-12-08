@@ -78,6 +78,7 @@ namespace SLua.ScriptEngine
         // What is queued and not yet written, newest per item, so a read right after a save sees it.
         private readonly ConcurrentDictionary<UUID, (UUID Asset, byte[] State)> m_pending = new ConcurrentDictionary<UUID, (UUID, byte[])>();
         private long m_writesDone;
+        private int m_closedWarned;
 
         // Used on the writer thread only.
         private bool m_failing;                 // the last write that ended failed; one warning is logged per run of failures
@@ -355,7 +356,13 @@ namespace SLua.ScriptEngine
         private void Enqueue(Write write)
         {
             try { m_queue.Add(write); }
-            catch (InvalidOperationException) { write.Done?.Set(); } // the store is closed
+            catch (InvalidOperationException)
+            {
+                // The store is closed. A save that comes this late is from a worker that was slow to stop; say so once, because the state is lost.
+                if (write.Kind == WriteKind.Save && Interlocked.Exchange(ref m_closedWarned, 1) == 0)
+                    m_log?.Warn("the saved state store is closed, so a script's state that arrived after it was closed is not written");
+                write.Done?.Set();
+            }
         }
 
         private void WriterLoop()
