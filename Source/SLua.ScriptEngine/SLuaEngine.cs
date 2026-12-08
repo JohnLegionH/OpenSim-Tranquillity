@@ -124,6 +124,9 @@ namespace SLua.ScriptEngine
 
         private readonly Dictionary<UUID, DeferredList> m_deferred = new Dictionary<UUID, DeferredList>();
         private volatile bool m_disabled;
+        private readonly object m_leaveRequestLock = new object();
+        private bool m_leaveRequested;
+        private Scene m_leaveScene;
 
         private readonly Dictionary<UUID, ScriptRecord> m_records = new Dictionary<UUID, ScriptRecord>();
 
@@ -472,6 +475,7 @@ namespace SLua.ScriptEngine
             m_scene.EventManager.OnStartScript -= OnStartScript;
             m_scene.EventManager.OnStopScript -= OnStopScript;
             m_scene.EventManager.OnShutdown -= OnShutdown;
+            m_scene.EventManager.OnFrame -= LeaveEngineListOnFrame;
             StopErrorSweep();
             m_advertisedLua?.RemoveFeature(LuaScriptsEnabledFeature);
             m_advertisedLua = null;
@@ -1210,7 +1214,43 @@ namespace SLua.ScriptEngine
                 m_disabled = true;
             }
             m_log.Error("The SLua script engine is disabled: every script worker has failed, so no script of this engine runs until the region restarts");
+            RequestLeavingTheEngineListOnRegionThread();
             return true;
+        }
+
+        /// <summary>
+        /// Called on a worker's (or other non-region) thread: the region's module list is not guarded, so the thread only asks. The
+        /// region's per-frame event runs on the region's own thread; the handler there takes the engine out of the list and stops listening.
+        /// Adding to the event from any thread is safe, and the frame event copies its handler list before it calls.
+        /// </summary>
+        private void RequestLeavingTheEngineListOnRegionThread()
+        {
+            Scene scene = m_scene;
+            if (scene == null)
+                return;
+            lock (m_leaveRequestLock)
+            {
+                if (m_leaveRequested)
+                    return;
+                m_leaveRequested = true;
+                m_leaveScene = scene;
+            }
+            scene.EventManager.OnFrame += LeaveEngineListOnFrame;
+        }
+
+        private void LeaveEngineListOnFrame()
+        {
+            Scene scene;
+            lock (m_leaveRequestLock)
+            {
+                scene = m_leaveScene;
+                m_leaveScene = null;
+            }
+            if (scene == null)
+                return; // an earlier frame already did it
+            scene.EventManager.OnFrame -= LeaveEngineListOnFrame;
+            try { scene.UnregisterModuleInterface<IScriptModule>(this); }
+            catch (Exception e) { m_log.Error("The SLua script engine could not leave the region's list of script engines: " + e.Message); }
         }
 
         private ScriptRecord FindRecord(SchedulerScript script)
