@@ -29,7 +29,11 @@ public class EngineHeaderTests
     [InlineData("//NG:\ndefault {}", null)]                // colon before index 3
     [InlineData("//SLua:", null)]                      // no newline: the line does not end past index 5
     [InlineData("//a:b\n", null)]                          // newline at index 5
-    [InlineData(" //SLua:\ndefault {}", null)]         // not at the very start
+    [InlineData(" //SLua:\ndefault {}", "SLua")]       // blanks in front are skipped
+    [InlineData("\t//SLua:\ndefault {}", "SLua")]
+    [InlineData("﻿//SLua:\ndefault {}", "SLua")]  // so is a byte order mark
+    [InlineData("﻿ //SLua:\ndefault {}", "SLua")]
+    [InlineData("\n//SLua:\ndefault {}", null)]        // a header is the first line
     [InlineData("", null)]
     [InlineData(null, null)]
     public void NamedEngineIsYEnginesParse(string script, string expected)
@@ -67,6 +71,9 @@ public class EngineHeaderTests
     [InlineData("--!slua\nprint(1)", ScriptLanguage.Slua)]
     [InlineData("  \n -- a comment\nprint(1)", ScriptLanguage.Slua)]  // leading white space, then "--"
     [InlineData("// a comment\ndefault {}", ScriptLanguage.Lsl)]
+    [InlineData("﻿//SLUA:LSL\ndefault {}", ScriptLanguage.Lsl)]
+    [InlineData("﻿--!slua\nprint(1)", ScriptLanguage.Slua)]
+    [InlineData("﻿  -- plain Lua\nprint(1)", ScriptLanguage.Slua)]
     [InlineData("//YEngine:slua\nx", ScriptLanguage.Lsl)]          // another engine's header gives no language here
     [InlineData("", ScriptLanguage.Lsl)]
     public void LanguageForPicksTheCompiler(string script, ScriptLanguage expected)
@@ -79,9 +86,13 @@ public class EngineHeaderTests
     [InlineData("//YEngine:\nx", "InWorldz.Phlox", "YEngine")]
     [InlineData("//InWorldz.Phlox:\nx", "SLua", "InWorldz.Phlox")]
     [InlineData("//Unloaded:\nx", "InWorldz.Phlox", "InWorldz.Phlox")]    // names no loaded engine: the scene's choice
-    [InlineData("//slua:\nx", "InWorldz.Phlox", "InWorldz.Phlox")]    // the region compares names as written, so this is not ours
+    [InlineData("//slua:\nx", "InWorldz.Phlox", "SLua")]               // this engine's own name is read without regard to case
+    [InlineData("//SLUA:\nx", "InWorldz.Phlox", "SLua")]
+    [InlineData("﻿//SLua:\nx", "InWorldz.Phlox", "SLua")]
+    [InlineData(" //slua:\nx", "InWorldz.Phlox", "SLua")]
+    [InlineData(" //YEngine:\nx", "InWorldz.Phlox", "InWorldz.Phlox")] // another engine reads its header only at the very start
     [InlineData("//slua:\nx", "SLua", "SLua")]                        // unless the scene chose us
-    [InlineData("//SLUA:LSL\nx", "InWorldz.Phlox", "InWorldz.Phlox")]
+    [InlineData("//SLUA:LSL\nx", "InWorldz.Phlox", "SLua")]
     [InlineData("//yengine:\nx", "InWorldz.Phlox", "InWorldz.Phlox")]   // other engines are still compared as written
     [InlineData("default {}", "SLua", "SLua")]
     public void OwnerIsTheNamedLoadedEngineElseTheScenesChoice(string script, string sceneChoice, string expected)

@@ -78,16 +78,56 @@ public class SelectionTests
         Assert.Equal(expected, scene.ResolveScriptEngine(defaultEngine, source)?.ScriptEngineName);
     }
 
-    [Fact]
-    public void ALowerCaseHeaderIsNotOursUnlessTheRegionChoseUs()
+    [Theory]
+    [InlineData("//slua:\nprint(1)")]
+    [InlineData("//SLUA:\nprint(1)")]
+    [InlineData("﻿//SLua:\nprint(1)")]
+    [InlineData("  //SLua:lsl\ndefault {}")]
+    public void AHeaderInAnotherCaseOrAfterAByteOrderMarkOrBlanksIsOurs(string source)
     {
-        // The region compares engine names ordinally (Scene.ResolveScriptEngine), and so does the engine's own test.
-        // A "//slua:" script therefore reaches us only when we are the default engine, or by saved state.
-        const string source = "//slua:\nprint(1)";
+        // This engine's name is read without regard to case, and a byte order mark or blanks in front of the "//" are skipped,
+        // by the region and by the engine's own test alike.
         Scene scene = RegionWithAllThree();
-        Assert.Equal(Phlox, scene.ResolveScriptEngine(Phlox, source)?.ScriptEngineName);
-        Assert.Equal(Ours, scene.ResolveScriptEngine(Ours, source)?.ScriptEngineName);
-        Assert.Equal(Phlox, EngineHeader.Owner(source, Phlox, new[] { Phlox, YEngine, Ours }));   // the engine agrees with the region: not ours
+        Assert.Equal(Ours, scene.ResolveScriptEngine(Phlox, source)?.ScriptEngineName);
+        Assert.Equal(Ours, scene.ResolveScriptEngine(YEngine, source)?.ScriptEngineName);
+        Assert.Equal(Ours, EngineHeader.Owner(source, Ours, new[] { Phlox, YEngine, Ours }));
+        Assert.Equal(Ours, EngineHeader.Owner(source, Phlox, new[] { Phlox, YEngine, Ours }));
+    }
+
+    [Theory]
+    [InlineData(" //YEngine:\ndefault {}")]
+    [InlineData("//yengine:\ndefault {}")]
+    public void YEnginesNameIsStillReadAsYEngineReadsIt(string source)
+    {
+        // YEngine reads its header only at the very start and as written, so a script it would not take is not given to it.
+        Assert.Equal(Phlox, RegionWithAllThree().ResolveScriptEngine(Phlox, source)?.ScriptEngineName);
+    }
+
+    [Theory]
+    [InlineData("//SLua:\nprint(1)")]
+    [InlineData("//slua:lsl\ndefault {}")]
+    public void AHeaderNamingAShippedEngineThatIsNotLoadedGoesToTheDefaultEngineAndTheOwnerIsToldOnce(string source)
+    {
+        Scene scene = new SceneHelpers().SetupScene();
+        scene.StackModuleInterface<IScriptModule>(new OtherEngine(Phlox));
+        var item = new TaskInventoryItem { ItemID = UUID.Random(), AssetID = UUID.Random(), Name = "Test Script", OwnerID = UUID.Random() };
+
+        Assert.Equal(Phlox, scene.ResolveScriptEngine(Phlox, source, item)?.ScriptEngineName);
+        Assert.Equal(Phlox, scene.ResolveScriptEngine(Phlox, source, item)?.ScriptEngineName);
+
+        Assert.Equal(1, scene.UnloadedEngineHeaderReports);
+    }
+
+    [Fact]
+    public void AnOrdinaryCommentWithAColonNamesNoEngineAndIsNotReported()
+    {
+        Scene scene = new SceneHelpers().SetupScene();
+        scene.StackModuleInterface<IScriptModule>(new OtherEngine(Phlox));
+        var item = new TaskInventoryItem { ItemID = UUID.Random(), AssetID = UUID.Random(), Name = "Test Script", OwnerID = UUID.Random() };
+
+        scene.ResolveScriptEngine(Phlox, "// Note: this is only a comment\ndefault {}", item);
+
+        Assert.Equal(0, scene.UnloadedEngineHeaderReports);
     }
 
     [Theory]

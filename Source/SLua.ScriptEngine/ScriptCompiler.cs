@@ -81,6 +81,8 @@ namespace SLua.ScriptEngine
         public CompileResult Compile(string source, ScriptCompileTarget target)
         {
             source ??= string.Empty;
+            // A byte order mark in front of the text (an editor or an upload put it there) is no part of the script.
+            source = source.TrimStart('\uFEFF');
             ScriptLanguage language = target switch
             {
                 ScriptCompileTarget.Luau => ScriptLanguage.Slua,

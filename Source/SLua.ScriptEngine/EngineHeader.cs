@@ -6,6 +6,7 @@
  */
 
 using System.Collections.Generic;
+using OpenSim.Region.Framework.Interfaces;
 
 namespace SLua.ScriptEngine
 {
@@ -31,58 +32,31 @@ namespace SLua.ScriptEngine
         /// past index 5, trimmed; the first ':' at index 3 or more; the name before it with trailing blanks trimmed.
         /// The name is returned as written; comparing it with an engine's name is the caller's business.
         /// </summary>
-        internal static string NamedEngine(string script)
-        {
-            if (script is null || !script.StartsWith("//"))
-                return null;
-            int lineEnd = script.IndexOf('\n');
-            if (lineEnd <= 5)
-                return null;
-            string firstline = script[2..lineEnd].Trim();
-            int colon = firstline.IndexOf(':');
-            if (colon < 3)
-                return null;
-            string name = firstline[..colon].TrimEnd();
-            return string.IsNullOrEmpty(name) ? null : name;
-        }
+        internal static string NamedEngine(string script) => ScriptEngineHeader.NamedEngine(script);
 
         /// <summary>
         /// The language part of the first line, or "" for none: the text after the first ':' when at least two
         /// characters follow it, trimmed and lowercased; a shorter one is ignored.
         /// </summary>
-        internal static string Language(string script)
-        {
-            if (script is null || !script.StartsWith("//"))
-                return "";
-            int lineEnd = script.IndexOf('\n');
-            if (lineEnd <= 5)
-                return "";
-            string firstline = script[2..lineEnd].Trim();
-            int colon = firstline.IndexOf(':');
-            if (colon > 0 && colon < firstline.Length - 2)
-                return firstline[(colon + 1)..].Trim().ToLowerInvariant();
-            return "";
-        }
+        internal static string Language(string script) => ScriptEngineHeader.Language(script);
 
         /// <summary>
         /// The engine that runs the script: the engine its header names when that engine is loaded in the region
         /// (names compared as written, as the region does in Scene.ResolveScriptEngine), otherwise the engine the scene
-        /// passed (the saved-state owner, the engine that claimed the script, or the default for a fresh compile). A
-        /// header in another case names no engine, so such a script is this engine's only when the scene chose it.
+        /// passed (the saved-state owner, the engine that claimed the script, or the default for a fresh compile). This
+        /// engine's own name is read without regard to case; another engine's name is compared as written.
         /// </summary>
         internal static string Owner(string script, string defaultEngine, IEnumerable<string> loadedEngines)
         {
+            // As the region resolves it (Scene.ResolveScriptEngine): another engine's name is compared as written, after
+            // YEngine's own parse; this engine's name is also read without regard to case and after a byte order mark or blanks.
+            string written = ScriptEngineHeader.NamedEngine(script, false);
             string named = NamedEngine(script);
-            if (named is not null)
+            foreach (string loaded in loadedEngines)
             {
-                foreach (string loaded in loadedEngines)
-                {
-                    // Names are compared as written, as the region does (Scene.ResolveScriptEngine). Reading this
-                    // engine's own name without regard to case here, while the region does not, kept a script the
-                    // region had given to another engine in both engines.
-                    if (loaded == named)
-                        return loaded;
-                }
+                if ((written is not null && loaded == written)
+                    || (loaded == EngineIdentity.EngineName && named is not null && ScriptEngineHeader.SameName(named, loaded)))
+                    return loaded;
             }
             return defaultEngine;
         }
@@ -102,7 +76,7 @@ namespace SLua.ScriptEngine
                     return ScriptLanguage.Slua;
                 return language == "lsl" ? ScriptLanguage.Lsl : ScriptLanguage.Unsupported;
             }
-            return !string.IsNullOrEmpty(script) && script.TrimStart().StartsWith("--") ? ScriptLanguage.Slua : ScriptLanguage.Lsl;
+            return !string.IsNullOrEmpty(script) && script.TrimStart().TrimStart('\uFEFF').TrimStart().StartsWith("--") ? ScriptLanguage.Slua : ScriptLanguage.Lsl;
         }
     }
 }

@@ -70,9 +70,9 @@ public class EngineSelectionTableTests
             foreach (bool headerless in new[] { false, true })
             {
                 // headers that name an engine always win over the default and the setting
-                foreach (string source in new[] { "//SLua:\n" + Lsl, "//SLua:LSL\n" + Lsl, "//SLua:slua\n" + Lua, "//SLua:SLua\n" + Lua, "// SLua :slua\n" + Lua })
+                foreach (string source in new[] { "//SLua:\n" + Lsl, "//SLua:LSL\n" + Lsl, "//SLua:slua\n" + Lua, "//SLua:SLua\n" + Lua, "// SLua :slua\n" + Lua, "//slua:\n" + Lua, "//SLUA:LSL\n" + Lsl, " //SLua:\n" + Lsl })
                     rows.Add(source, defaultEngine, true, headerless, Ours);
-                foreach (string source in new[] { "//Phlox:\n" + Lsl, "//Phlox:slua\n" + Lua, "//InWorldz.Phlox:\n" + Lsl, "//InWorldz.Phlox:slua\n" + Lua })
+                foreach (string source in new[] { "//Phlox:\n" + Lsl, "//phlox:\n" + Lsl, "//PHLOX:slua\n" + Lua, "//Phlox:slua\n" + Lua, "//InWorldz.Phlox:\n" + Lsl, "//InWorldz.Phlox:slua\n" + Lua })
                     rows.Add(source, defaultEngine, true, headerless, Phlox);
                 rows.Add("//YEngine:\n" + Lsl, defaultEngine, true, headerless, YEngine);
 
@@ -83,7 +83,7 @@ public class EngineSelectionTableTests
                 // no header: the default engine, unless the setting hands such scripts to the SLua engine
                 string headerlessTarget = headerless || defaultEngine == Ours ? Ours : defaultEngine;
                 foreach (string source in new[] { Lsl, "-- plain Lua\n" + Lua, "// an ordinary comment\n" + Lsl, "//Unknown:\n" + Lsl,
-                                                  "//SLua\n" + Lsl, "//Phlox\n" + Lsl, "//slua:\n" + Lua, "//phlox:\n" + Lsl, "--!lua\n" + Lua })
+                                                  "//SLua\n" + Lsl, "//Phlox\n" + Lsl, "--!lua\n" + Lua })
                     rows.Add(source, defaultEngine, true, headerless, headerlessTarget);
             }
 
