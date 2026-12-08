@@ -275,6 +275,8 @@ namespace SLua.ScriptEngine
             {
                 // The engine stays registered but cannot load: the region and the other engines carry on.
                 m_log.Error("The script loader could not be started; scripts given to this engine will not load: " + e);
+                m_disabled = true;
+                LeaveTheRegionsEngineList();
             }
             try
             {
@@ -284,6 +286,8 @@ namespace SLua.ScriptEngine
             catch (Exception e)
             {
                 m_log.Error("The script scheduler could not be started; scripts given to this engine will not run: " + e);
+                m_disabled = true;
+                LeaveTheRegionsEngineList();
             }
             m_scene.EventManager.OnRezScript += OnRezScript;
             m_scene.EventManager.OnGetScriptRunning += OnGetScriptRunning;
@@ -510,6 +514,7 @@ namespace SLua.ScriptEngine
                     m_disabled = true;
                 }
                 m_log.Error("No IWorldComm module found, the SLua script engine is disabled");
+                LeaveTheRegionsEngineList();
                 return;
             }
             m_chat?.Connect(worldComm);
@@ -557,7 +562,12 @@ namespace SLua.ScriptEngine
             }
 
             if (m_disabled)
+            {
+                // The engine is registered but cannot run scripts: nothing else will take this one, so its owner is told.
+                try { m_messages?.ShoutError(localID, itemID, "The SLua script engine is not available in this region, so this script was not started"); }
+                catch (Exception e) { m_log.Error("A script error could not be sent to the owner: " + e.Message); }
                 return;
+            }
 
             m_store?.Loading(itemID); // saves of the item count again (a change of engine stopped them: DiscardSavedScriptState)
             lock (m_tracked) m_tracked[itemID] = localID;
@@ -1157,6 +1167,17 @@ namespace SLua.ScriptEngine
             m_log.Info($"Script {record.ItemID} (asset {record.AssetID}) stays stopped by an earlier fault: {script.FaultMessage}");
             SetItemRunningFlag(record.LocalID, record.ItemID, false);
             ApplyEventFlags(record, script.CurrentState, false);
+        }
+
+        /// <summary>
+        /// A disabled engine takes itself out of the region's list of script engines, so the region places a script whose first line names
+        /// it, as it places one that names no loaded engine, with another engine that can run it. Only called on the region's own thread
+        /// (adding the region, region loaded): the region's list of modules is not guarded against changes from other threads.
+        /// </summary>
+        private void LeaveTheRegionsEngineList()
+        {
+            try { m_scene?.UnregisterModuleInterface<IScriptModule>(this); }
+            catch (Exception e) { m_log.Error("The SLua script engine could not leave the region's list of script engines: " + e.Message); }
         }
 
         /// <summary>A host function reported an error for the script (on its worker's thread); the scheduler pauses the script for the error pause.</summary>

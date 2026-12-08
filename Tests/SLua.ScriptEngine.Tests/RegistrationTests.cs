@@ -27,6 +27,8 @@ public class RegistrationTests
     private static Scene Region(IConfigSource config, out SLuaEngine engine, RuntimeLoader runtime = null)
     {
         Scene scene = new SceneHelpers().SetupScene();
+        // The region's world communication module: an engine in a region without one disables itself and leaves the engine list.
+        scene.RegisterModuleInterface<OpenSim.Region.Framework.Interfaces.IWorldComm>(new ChatAndListenTests.StandInWorldComm());
         engine = new SLuaEngine(new RecordingLog(), runtime ?? ((settings, log) => true));
         engine.Initialise(config);
         engine.AddRegion(scene);
