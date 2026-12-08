@@ -408,7 +408,7 @@ namespace SLua.ScriptEngine
         private static IScriptLoader DefaultLoader(SLuaSettings settings, IEngineLog log, Scene scene)
         {
             CompileCache cache = settings.CompileCache
-                ? new CompileCache(CompileCache.DirectoryFor(settings), CompileCache.MakeStamp(Host.Version(), BoundFunctionHash), log)
+                ? new CompileCache(CompileCache.DirectoryFor(settings), CompileCache.MakeStamp(Host.Version(), BoundFunctionHash), log, settings.CompileCacheMaxMegabytes * 1024L * 1024L)
                 : null;
             var compiler = new ScriptCompiler(null, null, log, cache);
             return new ScriptLoader(compiler, new SceneTextSource(scene.AssetService), log, ownsCompiler: true);

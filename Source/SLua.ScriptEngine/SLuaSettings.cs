@@ -78,6 +78,9 @@ namespace SLua.ScriptEngine
         public int StateLoadRetryDelayMs { get; private set; } = 500;
         public bool CompileCache { get; private set; } = true;
 
+        /// <summary>The most the compile cache keeps on disk, in megabytes; the entries used longest ago are removed to stay within it. 0 keeps every entry (CompileCacheMaxMegabytes).</summary>
+        public int CompileCacheMaxMegabytes { get; private set; } = 256;
+
         /// <summary>Compile the script API's code on a background thread when the engine starts, once per process.</summary>
         public bool WarmUp { get; private set; } = true;
 
@@ -143,6 +146,7 @@ namespace SLua.ScriptEngine
             s.StateLoadRetries = Math.Max(0, c.GetInt("StateLoadRetries", s.StateLoadRetries));
             s.StateLoadRetryDelayMs = Math.Max(0, c.GetInt("StateLoadRetryDelayMs", s.StateLoadRetryDelayMs));
             s.CompileCache = c.GetBoolean("CompileCache", s.CompileCache);
+            s.CompileCacheMaxMegabytes = Math.Max(0, c.GetInt("CompileCacheMaxMegabytes", s.CompileCacheMaxMegabytes));
             s.WarmUp = c.GetBoolean("WarmUp", s.WarmUp);
             s.ServiceCallDeferral = ReadChoice(c, "ServiceCallDeferral", s.ServiceCallDeferral, DeferralModes, log);
             s.ServiceCallThreads = Math.Max(1, c.GetInt("ServiceCallThreads", s.ServiceCallThreads));
