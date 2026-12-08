@@ -77,6 +77,15 @@ namespace SLua.ScriptEngine
 
         /// <summary>How long the engine waits between those tries, in milliseconds (StateLoadRetryDelayMs).</summary>
         public int StateLoadRetryDelayMs { get; private set; } = 500;
+
+        /// <summary>How many more times a failed write of saved state is tried (StateWriteRetries).</summary>
+        public int StateWriteRetries { get; private set; } = 3;
+
+        /// <summary>The wait before the first retry of a failed write in milliseconds; each retry waits twice as long (StateWriteRetryDelayMs).</summary>
+        public int StateWriteRetryDelayMs { get; private set; } = 250;
+
+        /// <summary>Days a row of saved state that was set aside is kept before it is removed; 0 keeps every one (StateSetAsideKeepDays).</summary>
+        public int StateSetAsideKeepDays { get; private set; } = 30;
         public bool CompileCache { get; private set; } = true;
 
         /// <summary>The most the compile cache keeps on disk, in megabytes; the entries used longest ago are removed to stay within it. 0 keeps every entry (CompileCacheMaxMegabytes).</summary>
@@ -143,6 +152,9 @@ namespace SLua.ScriptEngine
             s.ErrorQuietSeconds = ReadDouble(c, "ErrorQuietSeconds", s.ErrorQuietSeconds, 0.05, 86400.0, log);
             s.StateLoadRetries = ReadInt(c, "StateLoadRetries", s.StateLoadRetries, 0, 100, log);
             s.StateLoadRetryDelayMs = ReadInt(c, "StateLoadRetryDelayMs", s.StateLoadRetryDelayMs, 0, 60000, log);
+            s.StateWriteRetries = ReadInt(c, "StateWriteRetries", s.StateWriteRetries, 0, 20, log);
+            s.StateWriteRetryDelayMs = ReadInt(c, "StateWriteRetryDelayMs", s.StateWriteRetryDelayMs, 0, 60000, log);
+            s.StateSetAsideKeepDays = ReadInt(c, "StateSetAsideKeepDays", s.StateSetAsideKeepDays, 0, 36500, log);
             s.CompileCache = c.GetBoolean("CompileCache", s.CompileCache);
             s.CompileCacheMaxMegabytes = ReadInt(c, "CompileCacheMaxMegabytes", s.CompileCacheMaxMegabytes, 0, 1048576, log);
             s.WarmUp = c.GetBoolean("WarmUp", s.WarmUp);

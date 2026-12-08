@@ -23,6 +23,25 @@ namespace SLua.ScriptEngine
         public UUID ItemId { get; }
     }
 
+    /// <summary>How the store treats a failed write and how long it keeps the rows it has set aside.</summary>
+    internal sealed class StateStoreOptions
+    {
+        /// <summary>How many more times a failed write is tried; 0 tries it once.</summary>
+        public int WriteRetries { get; set; } = 3;
+
+        /// <summary>The wait before the first retry in milliseconds; each further retry waits twice as long.</summary>
+        public int WriteRetryDelayMs { get; set; } = 250;
+
+        /// <summary>Days a set-aside row is kept; 0 keeps them all.</summary>
+        public int SetAsideKeepDays { get; set; } = 30;
+
+        /// <summary>For a test: the clock the store reads.</summary>
+        public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
+
+        /// <summary>For a test: how the writer waits between tries.</summary>
+        public Action<int> Wait { get; set; } = ms => { if (ms > 0) Thread.Sleep(ms); };
+    }
+
     /// <summary>Where the scheduler hands the state it captures, and the rows it asks to be taken out of use.</summary>
     internal interface IScriptStateSink
     {
@@ -48,6 +67,7 @@ namespace SLua.ScriptEngine
         private static readonly object s_writerLock = new object();
 
         private readonly string m_engine;
+        private readonly StateStoreOptions m_options;
         private readonly IEngineLog m_log;
         private readonly SQLiteConnection m_writer;
         private readonly SQLiteConnection m_reader;
@@ -58,9 +78,14 @@ namespace SLua.ScriptEngine
         // What is queued and not yet written, newest per item, so a read right after a save sees it.
         private readonly ConcurrentDictionary<UUID, (UUID Asset, byte[] State)> m_pending = new ConcurrentDictionary<UUID, (UUID, byte[])>();
         private long m_writesDone;
+
+        // Used on the writer thread only.
+        private bool m_failing;                 // the last write that ended failed; one warning is logged per run of failures
+        private DateTimeOffset m_nextPrune;     // the earliest the next scheduled prune of set-aside rows runs
+        private static readonly TimeSpan PruneEvery = TimeSpan.FromHours(24);
         private bool m_disposed;
 
-        private enum WriteKind { Save, Delete, Reject, Retried, Marker }
+        private enum WriteKind { Save, Delete, Reject, Retried, Prune, Marker }
 
         private sealed class Write
         {
@@ -73,8 +98,9 @@ namespace SLua.ScriptEngine
             public ManualResetEventSlim Done;
         }
 
-        public SqliteStateStore(string databaseFile, string engineName, IEngineLog log = null, int busyTimeoutMs = 5000)
+        public SqliteStateStore(string databaseFile, string engineName, IEngineLog log = null, int busyTimeoutMs = 5000, StateStoreOptions options = null)
         {
+            m_options = options ?? new StateStoreOptions();
             m_engine = engineName;
             m_log = log;
             string dir = Path.GetDirectoryName(databaseFile);
@@ -96,12 +122,31 @@ namespace SLua.ScriptEngine
             }
             m_reader = new SQLiteConnection(connection);
             m_reader.Open();
+            m_nextPrune = m_options.Clock();
             m_thread = new Thread(WriterLoop) { IsBackground = true, Name = "SLua state writer" };
             m_thread.Start();
+            PruneNow(); // at start, so a store that is opened and rarely written still gets pruned
         }
 
         /// <summary>For a test: makes a read of the item's row fail as the database would.</summary>
         public Func<UUID, bool> FailReadFor;
+
+        /// <summary>For a test: makes a write of the item fail on the given attempt (1 is the first try) as a full or locked database would.</summary>
+        public Func<UUID, int, bool> FailWriteFor;
+
+        /// <summary>Queues the removal of set-aside rows older than the keep time.</summary>
+        public void PruneNow() => Enqueue(new Write { Kind = WriteKind.Prune });
+
+        /// <summary>For a test: the number of rows in a table.</summary>
+        internal long CountRows(string table)
+        {
+            lock (m_readLock)
+            {
+                using SQLiteCommand c = m_reader.CreateCommand();
+                c.CommandText = "SELECT COUNT(*) FROM " + table;
+                return (long)c.ExecuteScalar();
+            }
+        }
 
         /// <summary>How many writes the writer has done.</summary>
         public long WritesDone => Interlocked.Read(ref m_writesDone);
@@ -321,14 +366,13 @@ namespace SLua.ScriptEngine
                 {
                     if (write.Kind != WriteKind.Marker)
                     {
-                        lock (s_writerLock)
-                            Apply(write);
-                        Interlocked.Increment(ref m_writesDone);
+                        WriteWithRetries(write);
+                        RunScheduledPrune();
                     }
                 }
                 catch (Exception e)
                 {
-                    m_log?.Error($"the saved state of script {write.ItemId} could not be written ({write.Kind}): {e.Message}");
+                    m_log?.Error($"the state writer failed on a {write.Kind} of script {write.ItemId}: {e.Message}");
                 }
                 finally
                 {
@@ -340,9 +384,64 @@ namespace SLua.ScriptEngine
             }
         }
 
+        /// <summary>
+        /// Writes with a bounded number of retries and a doubling wait between them, outside the process-wide writer lock so other
+        /// stores are not held up. A write that still fails is given up on and logged as one warning for the whole run of failures
+        /// (a full disk would otherwise log once per script on every save pass); the script keeps running and its next change saves again.
+        /// </summary>
+        private void WriteWithRetries(Write write)
+        {
+            int wait = m_options.WriteRetryDelayMs;
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    lock (s_writerLock)
+                    {
+                        if (FailWriteFor?.Invoke(write.ItemId, attempt) == true)
+                            throw new SQLiteException(SQLiteErrorCode.Busy, "database is locked (test)");
+                        Apply(write);
+                    }
+                    if (write.Kind != WriteKind.Prune)
+                        Interlocked.Increment(ref m_writesDone);
+                    m_failing = false;
+                    return;
+                }
+                catch (Exception e)
+                {
+                    if (attempt > m_options.WriteRetries)
+                    {
+                        if (!m_failing)
+                            m_log?.Warn($"the saved state of script {write.ItemId} could not be written ({write.Kind}) after {attempt} tries and is skipped; " +
+                                $"later writes are tried and this is not logged again until one works: {e.Message}");
+                        m_failing = true;
+                        return;
+                    }
+                }
+                m_options.Wait(wait);
+                wait = wait > int.MaxValue / 2 ? int.MaxValue : wait * 2;
+            }
+        }
+
+        private void RunScheduledPrune()
+        {
+            if (m_options.SetAsideKeepDays <= 0 || m_options.Clock() < m_nextPrune)
+                return;
+            m_nextPrune = m_options.Clock() + PruneEvery;
+            try
+            {
+                lock (s_writerLock)
+                    Apply(new Write { Kind = WriteKind.Prune });
+            }
+            catch (Exception e)
+            {
+                m_log?.Warn($"the set-aside saved state could not be pruned; it is tried again later: {e.Message}");
+            }
+        }
+
         private void Apply(Write write)
         {
-            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            long now = m_options.Clock().ToUnixTimeSeconds();
             using SQLiteTransaction tx = m_writer.BeginTransaction();
             switch (write.Kind)
             {
@@ -358,6 +457,13 @@ namespace SLua.ScriptEngine
                         "SELECT item_id, engine, asset_id, state_data, @r, @t FROM script_state WHERE item_id = @i AND engine = @e",
                         ("@i", write.ItemId.ToString()), ("@e", m_engine), ("@r", write.Reason), ("@t", now));
                     Run(tx, "DELETE FROM script_state WHERE item_id = @i AND engine = @e", ("@i", write.ItemId.ToString()), ("@e", m_engine));
+                    break;
+                case WriteKind.Prune:
+                    if (m_options.SetAsideKeepDays <= 0)
+                        break;
+                    long cutoff = now - (long)m_options.SetAsideKeepDays * 86400L;
+                    Run(tx, "DELETE FROM script_state_rejected WHERE engine = @e AND rejected_at < @c", ("@e", m_engine), ("@c", cutoff));
+                    Run(tx, "DELETE FROM script_state_retried WHERE rejected_id NOT IN (SELECT id FROM script_state_rejected)");
                     break;
                 case WriteKind.Retried:
                     Run(tx, "INSERT OR IGNORE INTO script_state_retried (rejected_id, retried_at) VALUES (@r, @t)", ("@r", write.RejectedId), ("@t", now));

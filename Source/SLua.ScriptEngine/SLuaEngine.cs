@@ -369,7 +369,12 @@ namespace SLua.ScriptEngine
             try
             {
                 string file = Path.Combine(m_settings.StateRoot, "state", "script_state.db");
-                m_ownedStateStore = new SqliteStateStore(file, EngineIdentity.EngineName, m_log, 5000);
+                m_ownedStateStore = new SqliteStateStore(file, EngineIdentity.EngineName, m_log, 5000, new StateStoreOptions
+                {
+                    WriteRetries = m_settings.StateWriteRetries,
+                    WriteRetryDelayMs = m_settings.StateWriteRetryDelayMs,
+                    SetAsideKeepDays = m_settings.StateSetAsideKeepDays,
+                });
                 m_stateStore = m_ownedStateStore;
                 m_store = m_ownedStateStore;
                 m_log.Info("Saved script state: " + file);
