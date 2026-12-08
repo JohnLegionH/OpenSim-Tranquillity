@@ -103,7 +103,8 @@ public class E6RulingsTests
 
         Assert.Single(rig.Log.Lines, l => l.Contains("disabled", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(rig.Log.Lines, l => l.Contains("could not be given to a worker"));
-        Assert.Same(rig.Engine, rig.Scene.RequestModuleInterface<IScriptModule>());
+        rig.Scene.EventManager.TriggerOnFrame(); // the region thread runs the engine's request to leave the engine list
+        Assert.DoesNotContain(rig.Engine, rig.Scene.RequestModuleInterfaces<IScriptModule>());
         Assert.False(rig.Engine.PostScriptEvent(OpenMetaverse.UUID.Random(), "dataserver", new object[] { "k", "v" }));
     }
 
