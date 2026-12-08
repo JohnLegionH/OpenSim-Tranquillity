@@ -129,10 +129,10 @@ namespace SLua.ScriptEngine
             }
             catch (Exception e) when (e is not ObjectDisposedException)
             {
-                // Not a mistake in the script. The resident is told the type only; the detail goes to the log.
+                // Not a mistake in the script. The resident is told it was not the script; the detail goes to the log.
                 m_log?.Error("the compiler failed on a script: " + e);
                 return Failed(language, new CompileError(0,
-                    $"compiler error (not a script error): {e.GetType().Name}; reported to the grid operator"));
+                    "compiler error (not a script error); reported to the grid operator"));
             }
         }
 

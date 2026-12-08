@@ -319,8 +319,15 @@ static unsafe class HostEntry
         {
             try
             {
-                // A function the engine cannot run yet says so in its own words; any other failure carries its type.
-                string text = e is SLua.ScriptEngine.FunctionUnavailableException ? e.Message : ScriptDenial(e) ?? "host function failed: " + e.GetType().Name + ": " + e.Message;
+                // A function the engine cannot run yet, and a refusal of the script functions, say so in their own words. Any other failure
+                // is an exception of the server's own, which can name paths or database text: the script gets a plain message and the
+                // region log gets the whole exception.
+                string text = e is SLua.ScriptEngine.FunctionUnavailableException ? e.Message : ScriptDenial(e);
+                if (text == null)
+                {
+                    text = "host function failed (details are in the region log)";
+                    SLua.ScriptEngine.SchedulerScript.Current?.LogHostFailure(e);
+                }
                 var m = new Value(ValueType.String, 0, 0, text);
                 Native.FromManaged(m, &rets[0], _arena ??= new Arena());
             }

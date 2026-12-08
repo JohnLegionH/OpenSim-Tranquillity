@@ -816,6 +816,7 @@ namespace SLua.ScriptEngine
             long start = Stopwatch.GetTimestamp();
             long runTicks = 0;
             SchedulerScript.Current = s;
+            s.HostLog = m_log;
             s.Dispatching = dispatching;
             s.WaitRequested = false;
             s.AskedSeconds = 0;
@@ -845,8 +846,9 @@ namespace SLua.ScriptEngine
             }
             catch (Exception e)
             {
-                m_log?.Error($"script {s.Id} failed inside the runtime: {e.Message}");
-                Fault(s, FaultKind.Unknown, "internal error: " + e.Message);
+                // The owner is told a plain message: the exception can name server paths or database text. The log has all of it.
+                m_log?.Error($"script {s.Id} failed inside the runtime: {e}");
+                Fault(s, FaultKind.Unknown, "internal error (details are in the region log)");
                 return;
             }
             finally

@@ -253,6 +253,16 @@ namespace SLua.ScriptEngine
 
         internal void ClearHostCall() => LastHostFunction = null;
 
+        /// <summary>The region log, set by the worker that runs the script's steps; null when none was given.</summary>
+        internal IEngineLog HostLog { get; set; }
+
+        /// <summary>
+        /// Writes a host function's failure to the region log in full (type, message and stack). The script and its owner are told a plain
+        /// message instead, because the exception can name server paths or database text.
+        /// </summary>
+        internal void LogHostFailure(Exception failure) =>
+            HostLog?.Error($"script {Id}: host function {LastHostFunction ?? "(unknown)"} failed: {failure}");
+
         /// <summary>The key a waived overrun is counted under when its step called no host function.</summary>
         internal const string NoFunction = "(none)";
 
