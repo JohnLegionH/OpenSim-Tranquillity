@@ -973,6 +973,13 @@ namespace SLua.ScriptEngine
         /// A script was taken out. If its item left its prim (deleted, moved, given away) the row goes now. If the item is still there the
         /// script was only stopped (scripts switched off) or its object is being deleted, so the row waits for the object to leave the scene.
         /// Not at shutdown, where the rows are what the restart restores from.
+        /// <para>
+        /// The item is looked up in the prim's item table directly, without the table's lock, as the region's own
+        /// SceneObjectPartInventory.RemoveScriptInstance does. A script deleted from its prim is removed inside
+        /// SceneObjectPartInventory.RemoveInventoryItem, which raises this event while it holds the table's write lock (the item
+        /// is already out of the table by then); taking the read lock here would make TaskInventoryDictionary give up that write
+        /// lock while the removal goes on.
+        /// </para>
         /// </summary>
         private void DeleteRowOrWaitForObject(uint localID, UUID itemID)
         {
@@ -980,7 +987,7 @@ namespace SLua.ScriptEngine
                 return;
             SceneObjectPart part = m_scene?.GetSceneObjectPart(localID);
             SceneObjectGroup group = part?.ParentGroup;
-            if (group == null || part.Inventory.GetInventoryItem(itemID) == null)
+            if (group == null || !part.TaskInventory.ContainsKey(itemID))
             {
                 m_store?.Delete(itemID);
                 return;
