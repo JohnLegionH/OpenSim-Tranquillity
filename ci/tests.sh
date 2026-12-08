@@ -31,6 +31,16 @@ set -uo pipefail
 ws=$GITHUB_WORKSPACE
 if [ "$KIND" = pgsql ]; then export OPENSIM_TEST_PGSQL="$ADMIN"; fi
 if [ "$KIND" = mysql ]; then export OPENSIM_TEST_MYSQL="$ADMIN"; fi
+# The Trusted Hypergrid store tests take one scratch database from TRUSTED_HG_MYSQL_CONN (the tests skip when it is
+# unset). Create it on this job's server from the admin connection string; the password is the job's throwaway one.
+if [ "$KIND" = mysql ]; then
+  field() { printf '%s' "$ADMIN" | tr ';' '
+' | sed -n "s/^$1=//p" | head -n1; }
+  client=$(command -v mysql || command -v mariadb || true)
+  if [ -z "$client" ]; then echo "no mysql or mariadb client on the runner" >&2; exit 1; fi
+  "$client" --protocol=tcp -h "$(field Server)" -P "$(field Port)" -u "$(field 'User ID')" -p"$(field Password)"     -e 'create database if not exists trustedhg_ci' || exit 1
+  export TRUSTED_HG_MYSQL_CONN="${ADMIN}Database=trustedhg_ci;"
+fi
 echo "target tree: $(git -C "$ws/target" rev-parse HEAD)"
 # Shallow checkout: Nerdbank.GitVersioning cannot walk history, so it is told not to read git.
 # A malformed line in the step's GITHUB_ENV file once failed this step after its tests had passed (likely the
