@@ -110,8 +110,15 @@ namespace SLua.ScriptEngine
         /// Whether this engine has saved state for the item and asset, without using it. An error reading the store keeps ownership
         /// (answers yes, and logs): a script whose row cannot be read must not be handed to another engine.
         /// </summary>
-        public bool HasSavedState(UUID itemID, UUID assetID)
+        public bool HasSavedState(UUID itemID, UUID assetID) => HasSavedState(itemID, assetID, out _);
+
+        /// <summary>
+        /// As <see cref="HasSavedState(UUID, UUID)"/>, and says whether the answer is only the keep-ownership default because the store
+        /// could not be read, so a caller that does not already hold the script can decline it.
+        /// </summary>
+        public bool HasSavedState(UUID itemID, UUID assetID, out bool readFailed)
         {
+            readFailed = false;
             if (m_pending.TryGetValue(itemID, out var pending))
                 return pending.State is { Length: > 0 } && pending.Asset == assetID; // an empty entry marks a queued removal
             try
@@ -131,6 +138,7 @@ namespace SLua.ScriptEngine
             catch (Exception e)
             {
                 m_log?.Error($"the saved state of script {itemID} could not be checked, so the script keeps its owner: {e.Message}");
+                readFailed = true;
                 return true;
             }
         }

@@ -5,7 +5,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+using System.Linq;
 using System.Reflection;
+using OpenMetaverse;
 using SLua.ScriptEngine.Bindings;
 using OpenSim.Region.Framework.Interfaces;
 using Xunit;
@@ -101,8 +103,55 @@ public class E6RulingsTests
 
         Assert.Single(rig.Log.Lines, l => l.Contains("disabled", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(rig.Log.Lines, l => l.Contains("could not be given to a worker"));
-        Assert.Same(rig.Engine, rig.Scene.RequestModuleInterface<IScriptModule>());
+        rig.Scene.EventManager.TriggerOnFrame(); // the region thread runs the engine's request to leave the engine list
+        Assert.DoesNotContain(rig.Engine, rig.Scene.RequestModuleInterfaces<IScriptModule>());
         Assert.False(rig.Engine.PostScriptEvent(OpenMetaverse.UUID.Random(), "dataserver", new object[] { "k", "v" }));
+    }
+
+    [RequiresNativeFact]
+    public void WhenEveryWorkerHasFailedTheEngineLeavesTheRegionsEngineListOnceTheRegionThreadRunsTheRequest()
+    {
+        int armed = 0;
+        using var rig = new EngineRig(tweak: o =>
+        {
+            o.MaxWorkerCrashes = 1;
+            o.WorkerRestartDelayMs = 0;
+            o.BeforePass = (_, _) => { if (Volatile.Read(ref armed) != 0) throw new InvalidOperationException("injected pass failure"); };
+        });
+        Volatile.Write(ref armed, 1);
+        rig.Rez(EngineRig.Slua("ossl.Count()"));
+        Assert.True(SchedulerHarness.WaitFor(() => rig.Engine.IsDisabled), "the engine disabled itself");
+
+        // The worker thread only asks: the region's module list is untouched until the region thread's next frame.
+        Assert.Same(rig.Engine, rig.Scene.RequestModuleInterface<IScriptModule>());
+
+        rig.Scene.EventManager.TriggerOnFrame();
+
+        Assert.DoesNotContain(rig.Engine, rig.Scene.RequestModuleInterfaces<IScriptModule>());
+        // A second frame does nothing more.
+        rig.Scene.EventManager.TriggerOnFrame();
+        Assert.DoesNotContain(rig.Engine, rig.Scene.RequestModuleInterfaces<IScriptModule>());
+    }
+
+    [RequiresNativeFact]
+    public void AScriptThatReachesTheDisabledEngineBeforeItLeavesTheListTellsItsOwner()
+    {
+        int armed = 0;
+        using var rig = new EngineRig(tweak: o =>
+        {
+            o.MaxWorkerCrashes = 1;
+            o.WorkerRestartDelayMs = 0;
+            o.BeforePass = (_, _) => { if (Volatile.Read(ref armed) != 0) throw new InvalidOperationException("injected pass failure"); };
+        });
+        Volatile.Write(ref armed, 1);
+        rig.Rez(EngineRig.Slua("ossl.Count()"));
+        Assert.True(SchedulerHarness.WaitFor(() => rig.Engine.IsDisabled), "the engine disabled itself");
+        int before = rig.Messages.Shouts.Length;
+
+        // The engine is still named by the region (no frame has run yet), so the script reaches it and is not silently dropped.
+        UUID item = rig.Rez(EngineRig.Slua("ossl.Count()"));
+
+        Assert.Contains(rig.Messages.Shouts.Skip(before), x => x.Item == item && x.Text.Contains("not available in this region"));
     }
 
     [RequiresNativeFact]

@@ -45,6 +45,32 @@ public class WorldCommunicationRuleTests
         Assert.Null(rig.Engine.SchedulerScriptFor(item));
     }
 
+    [Fact]
+    public void ADisabledEngineLeavesTheRegionsEngineListSoAnotherEngineOwnsTheScript()
+    {
+        using var rig = new EngineRig();
+        Assert.Contains(rig.Scene.RequestModuleInterfaces<IScriptModule>(), e => e.ScriptEngineName == rig.Engine.ScriptEngineName);
+
+        rig.Engine.RegionLoaded(rig.Scene);
+
+        // A script whose first line names this engine is then placed by the region as one that names no loaded engine.
+        Assert.DoesNotContain(rig.Scene.RequestModuleInterfaces<IScriptModule>(), e => e.ScriptEngineName == rig.Engine.ScriptEngineName);
+    }
+
+    [Fact]
+    public void AScriptGivenToADisabledEngineTellsItsOwner()
+    {
+        using var rig = new EngineRig();
+        rig.Engine.RegionLoaded(rig.Scene);
+        UUID item = UUID.Random();
+
+        rig.Scene.EventManager.TriggerRezScript(rig.LocalId, item, "--!slua\nprint(1)\n", 0, false, rig.Engine.ScriptEngineName, 0);
+
+        var shout = Assert.Single(rig.Messages.Shouts);
+        Assert.Equal(item, shout.Item);
+        Assert.Contains("not available", shout.Text);
+    }
+
     [RequiresNativeFact]
     public void WithAWorldCommunicationModuleTheEngineStaysEnabledAndSaysNothingAboutIt()
     {

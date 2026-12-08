@@ -42,7 +42,7 @@ namespace SLua.ScriptEngine
         public event ObjectRemoved OnObjectRemoved;
 #pragma warning restore CS0067
 
-        public SLuaEngine() : this(new RegionLog(), NativeRuntime.GateForEngine) { m_makesItsStore = true; }
+        public SLuaEngine() : this(new RegionLog(), NativeRuntime.GateForEngine, makesItsStore: true) { }
 
         private readonly IEngineLog m_log;
         private readonly RuntimeLoader m_loadRuntime;
@@ -50,10 +50,10 @@ namespace SLua.ScriptEngine
         private bool m_enabled;
         private Scene m_scene;
 
-        private ISavedStateStore m_store;
+        private volatile ISavedStateStore m_store;
 
         /// <summary>The engine's own database of saved script state, when it keeps one (the store it was given, or the one it made).</summary>
-        private SqliteStateStore m_stateStore;
+        private volatile SqliteStateStore m_stateStore;
 
         /// <summary>The database this engine made itself and so closes when the region goes; null for a store it was given.</summary>
         private SqliteStateStore m_ownedStateStore;
@@ -124,12 +124,16 @@ namespace SLua.ScriptEngine
 
         private readonly Dictionary<UUID, DeferredList> m_deferred = new Dictionary<UUID, DeferredList>();
         private volatile bool m_disabled;
+        private readonly object m_leaveRequestLock = new object();
+        private bool m_leaveRequested;
+        private Scene m_leaveScene;
 
         private readonly Dictionary<UUID, ScriptRecord> m_records = new Dictionary<UUID, ScriptRecord>();
 
         internal SLuaEngine(IEngineLog log, RuntimeLoader loadRuntime, ISavedStateStore store = null, LoaderFactory loaderFactory = null,
-            SchedulerFactory schedulerFactory = null, IScriptMessages messages = null)
+            SchedulerFactory schedulerFactory = null, IScriptMessages messages = null, bool makesItsStore = false)
         {
+            m_makesItsStore = makesItsStore;
             m_log = log;
             m_loadRuntime = loadRuntime;
             m_store = store ?? new EmptyStateStore();
@@ -222,7 +226,16 @@ namespace SLua.ScriptEngine
 
         public string Name => EngineIdentity.EngineName;
         public string ScriptEngineName => EngineIdentity.EngineName;
-        public Type ReplaceableInterface => null;
+        /// <summary>
+        /// An interface no module registers or implements. The region server adds a module that names a replaceable interface
+        /// after every module that names none, and skips it only when another module has registered that interface; so the
+        /// engine is always loaded, and always added to the region after the other script engines (which name none). It thus
+        /// registers behind them, and a module that asks the region for its first script engine gets the one it had before.
+        /// </summary>
+        public Type ReplaceableInterface => typeof(IAfterOtherScriptEngines);
+
+        /// <summary>The marker <see cref="ReplaceableInterface"/> names. Nothing implements it.</summary>
+        internal interface IAfterOtherScriptEngines { }
 
         public void Initialise(IConfigSource source)
         {
@@ -265,6 +278,8 @@ namespace SLua.ScriptEngine
             {
                 // The engine stays registered but cannot load: the region and the other engines carry on.
                 m_log.Error("The script loader could not be started; scripts given to this engine will not load: " + e);
+                m_disabled = true;
+                LeaveTheRegionsEngineList();
             }
             try
             {
@@ -274,6 +289,8 @@ namespace SLua.ScriptEngine
             catch (Exception e)
             {
                 m_log.Error("The script scheduler could not be started; scripts given to this engine will not run: " + e);
+                m_disabled = true;
+                LeaveTheRegionsEngineList();
             }
             m_scene.EventManager.OnRezScript += OnRezScript;
             m_scene.EventManager.OnGetScriptRunning += OnGetScriptRunning;
@@ -366,16 +383,26 @@ namespace SLua.ScriptEngine
         /// <summary>Writes what the scheduler handed over and closes the database the engine made.</summary>
         private void CloseStateStore()
         {
-            try { m_stateStore?.Flush(); }
+            SqliteStateStore open = m_stateStore;
+            try { open?.Flush(); }
             catch (Exception e) { m_log.Error("The saved script state could not be written out: " + e.Message); }
+            m_stateStore = null;
             if (m_ownedStateStore != null)
             {
+                // The region, the loader and the workers ask the engine's store from their own threads: they are answered from the
+                // empty store before the database is closed under them.
+                m_store = new EmptyStateStore();
+                OwnedStoreClosing?.Invoke();
                 m_ownedStateStore.Dispose();
                 m_ownedStateStore = null;
-                m_store = new EmptyStateStore();
             }
-            m_stateStore = null;
         }
+
+        /// <summary>The store the engine answers from now.</summary>
+        internal ISavedStateStore StoreInUse => m_store;
+
+        /// <summary>Called when the database the engine made is about to be closed; a test looks at what the engine answers from then.</summary>
+        internal Action OwnedStoreClosing;
 
         /// <summary>The loader the engine runs with: the compile cache in the engine's folder (unless switched off), the region's asset service for text, scripts held as compiled bytes.</summary>
         private static IScriptLoader DefaultLoader(SLuaSettings settings, IEngineLog log, Scene scene)
@@ -448,6 +475,7 @@ namespace SLua.ScriptEngine
             m_scene.EventManager.OnStartScript -= OnStartScript;
             m_scene.EventManager.OnStopScript -= OnStopScript;
             m_scene.EventManager.OnShutdown -= OnShutdown;
+            m_scene.EventManager.OnFrame -= LeaveEngineListOnFrame;
             StopErrorSweep();
             m_advertisedLua?.RemoveFeature(LuaScriptsEnabledFeature);
             m_advertisedLua = null;
@@ -490,6 +518,7 @@ namespace SLua.ScriptEngine
                     m_disabled = true;
                 }
                 m_log.Error("No IWorldComm module found, the SLua script engine is disabled");
+                LeaveTheRegionsEngineList();
                 return;
             }
             m_chat?.Connect(worldComm);
@@ -537,10 +566,16 @@ namespace SLua.ScriptEngine
             }
 
             if (m_disabled)
+            {
+                // The engine is registered but cannot run scripts: nothing else will take this one, so its owner is told.
+                try { m_messages?.ShoutError(localID, itemID, "The SLua script engine is not available in this region, so this script was not started"); }
+                catch (Exception e) { m_log.Error("A script error could not be sent to the owner: " + e.Message); }
                 return;
+            }
 
             m_store?.Loading(itemID); // saves of the item count again (a change of engine stopped them: DiscardSavedScriptState)
             lock (m_tracked) m_tracked[itemID] = localID;
+            ForgetRemovedWithObject(itemID);
             lock (m_starts) m_starts[itemID] = new StartInfo { StartParam = startParam, PostOnRez = postOnRez, StateSource = stateSource };
 
             SceneObjectPart part = m_scene?.GetSceneObjectPart(localID);
@@ -634,6 +669,8 @@ namespace SLua.ScriptEngine
                 return;
             }
 
+            AfterScriptAdded?.Invoke(ready.ItemID);
+
             StartInfo start;
             lock (m_starts) m_starts.TryGetValue(ready.ItemID, out start);
             if (m_stateStore != null && ready.AssetID != UUID.Zero)
@@ -678,6 +715,16 @@ namespace SLua.ScriptEngine
             {
                 scheduler.Remove(replaced.Script);
                 m_contexts.TryRemove(replaced.Script.Id, out _);
+            }
+
+            // The item may have been taken out while this thread was making the script (the region's remove found no record to drop).
+            // The record is visible now, so a remove from here on drops it; one that came before is seen here and the script goes unstarted.
+            if (!IsTracking(ready.ItemID))
+            {
+                DropRecord(ready.ItemID);
+                UnloadApi(ready.ItemID);
+                m_chat?.Listens.Forget(ready.ItemID);
+                return;
             }
 
             m_policy?.Resync(ready.ItemID); // closes the window between the decision above and the record being visible
@@ -937,6 +984,9 @@ namespace SLua.ScriptEngine
             ForgetEventFlags(record);
         }
 
+        /// <summary>Called on the loader's thread once the scheduler has the script and before the engine records it; a test removes the item here.</summary>
+        internal Action<UUID> AfterScriptAdded;
+
         /// <summary>The scheduler's record of the item's script, or null; for the status command and the tests.</summary>
         internal SchedulerScript SchedulerScriptFor(UUID itemID) => RecordOf(itemID)?.Script;
 
@@ -997,6 +1047,19 @@ namespace SLua.ScriptEngine
                 if (!m_removedWithObject.TryGetValue(group.UUID, out HashSet<UUID> items))
                     m_removedWithObject[group.UUID] = items = new HashSet<UUID>();
                 items.Add(itemID);
+            }
+        }
+
+        /// <summary>
+        /// A script that is rezzed again (saved, or reset into its prim) is running once more: its row no longer waits for its object to
+        /// leave the scene, so a crossing or a detach of the object does not take the state of the running script.
+        /// </summary>
+        private void ForgetRemovedWithObject(UUID itemID)
+        {
+            lock (m_removedWithObject)
+            {
+                foreach (HashSet<UUID> items in m_removedWithObject.Values)
+                    items.Remove(itemID);
             }
         }
 
@@ -1110,6 +1173,17 @@ namespace SLua.ScriptEngine
             ApplyEventFlags(record, script.CurrentState, false);
         }
 
+        /// <summary>
+        /// A disabled engine takes itself out of the region's list of script engines, so the region places a script whose first line names
+        /// it, as it places one that names no loaded engine, with another engine that can run it. Only called on the region's own thread
+        /// (adding the region, region loaded): the region's list of modules is not guarded against changes from other threads.
+        /// </summary>
+        private void LeaveTheRegionsEngineList()
+        {
+            try { m_scene?.UnregisterModuleInterface<IScriptModule>(this); }
+            catch (Exception e) { m_log.Error("The SLua script engine could not leave the region's list of script engines: " + e.Message); }
+        }
+
         /// <summary>A host function reported an error for the script (on its worker's thread); the scheduler pauses the script for the error pause.</summary>
         private void OnScriptError(SchedulerScript script, string text)
         {
@@ -1140,7 +1214,43 @@ namespace SLua.ScriptEngine
                 m_disabled = true;
             }
             m_log.Error("The SLua script engine is disabled: every script worker has failed, so no script of this engine runs until the region restarts");
+            RequestLeavingTheEngineListOnRegionThread();
             return true;
+        }
+
+        /// <summary>
+        /// Called on a worker's (or other non-region) thread: the region's module list is not guarded, so the thread only asks. The
+        /// region's per-frame event runs on the region's own thread; the handler there takes the engine out of the list and stops listening.
+        /// Adding to the event from any thread is safe, and the frame event copies its handler list before it calls.
+        /// </summary>
+        private void RequestLeavingTheEngineListOnRegionThread()
+        {
+            Scene scene = m_scene;
+            if (scene == null)
+                return;
+            lock (m_leaveRequestLock)
+            {
+                if (m_leaveRequested)
+                    return;
+                m_leaveRequested = true;
+                m_leaveScene = scene;
+            }
+            scene.EventManager.OnFrame += LeaveEngineListOnFrame;
+        }
+
+        private void LeaveEngineListOnFrame()
+        {
+            Scene scene;
+            lock (m_leaveRequestLock)
+            {
+                scene = m_leaveScene;
+                m_leaveScene = null;
+            }
+            if (scene == null)
+                return; // an earlier frame already did it
+            scene.EventManager.OnFrame -= LeaveEngineListOnFrame;
+            try { scene.UnregisterModuleInterface<IScriptModule>(this); }
+            catch (Exception e) { m_log.Error("The SLua script engine could not leave the region's list of script engines: " + e.Message); }
         }
 
         private ScriptRecord FindRecord(SchedulerScript script)
@@ -1523,7 +1633,19 @@ namespace SLua.ScriptEngine
 
         // ---- the module's interface ----
 
-        public bool HasSavedScriptState(UUID itemID, UUID assetID) => HasCarried(itemID, assetID) || m_store.HasSavedState(itemID, assetID);
+        public bool HasSavedScriptState(UUID itemID, UUID assetID)
+        {
+            if (HasCarried(itemID, assetID))
+                return true;
+            if (m_store is SqliteStateStore sqlite)
+            {
+                bool held = sqlite.HasSavedState(itemID, assetID, out bool readFailed);
+                // A database that cannot be read keeps the scripts this engine already runs, and claims no other: the region gives a
+                // script with no saved state elsewhere to whichever engine says yes, so answering yes for every item would take them all.
+                return readFailed ? IsTracking(itemID) || RecordOf(itemID) != null : held;
+            }
+            return m_store.HasSavedState(itemID, assetID);
+        }
 
         /// <summary>
         /// The region changed the item's engine (Scene.SetScriptEngine), after asking this engine to let the script go: the

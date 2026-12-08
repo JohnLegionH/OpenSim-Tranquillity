@@ -111,4 +111,22 @@ public class EngineTaskInventoryLockTests
         Assert.True(rig.Store.Flush());
         Assert.False(rig.Store.HasSavedState(item.ItemID, item.AssetID));
     }
+
+    [Fact]
+    public void AScriptRezzedAgainAfterASave_KeepsItsRowWhenItsObjectLeavesTheScene()
+    {
+        using var rig = new Rig();
+        (SceneObjectGroup group, TaskInventoryItem item) = rig.ObjectWithScript();
+        SceneObjectPart part = group.RootPart;
+
+        // A save of the script: its instance goes while the item stays in the prim, and the script is rezzed again.
+        part.Inventory.RemoveScriptInstance(item.ItemID, false);
+        rig.Scene.EventManager.TriggerRezScript(part.LocalId, item.ItemID, "--!slua\nprint(1)\n", 0, false, "SLua", 0);
+
+        // The object then leaves the scene (a crossing, a detach): the running script's state is not this object's leftover.
+        rig.Scene.EventManager.TriggerObjectBeingRemovedFromScene(group);
+        Assert.True(rig.Store.Flush());
+
+        Assert.True(rig.Store.HasSavedState(item.ItemID, item.AssetID));
+    }
 }
