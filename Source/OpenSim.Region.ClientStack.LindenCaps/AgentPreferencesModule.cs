@@ -126,7 +126,14 @@ public class AgentPreferencesModule : ISharedRegionModule
             return;
         }
 
-        IAgentPreferencesService aps = m_scenes[0].AgentPreferencesService;
+        Scene scene = FindSceneOfAgent(agent);
+        if (scene == null)
+        {
+            httpResponse.StatusCode = (int)HttpStatusCode.NotFound;
+            return;
+        }
+
+        IAgentPreferencesService aps = scene.AgentPreferencesService;
         AgentPrefs data = null;
         if(aps != null)
             data = aps.GetAgentPreferences(agent);
@@ -169,7 +176,9 @@ public class AgentPreferencesModule : ISharedRegionModule
         if(changed)
             aps?.StoreAgentPreferences(data);
 
-        IAvatarFactoryModule afm = m_scenes[0].RequestModuleInterface<IAvatarFactoryModule>();
+        // The avatar factory is a per-region module and only finds the avatars of its own region, so it has to be
+        // the one of the region the agent is in.
+        IAvatarFactoryModule afm = scene.RequestModuleInterface<IAvatarFactoryModule>();
         afm?.SetPreferencesHoverZ(agent, (float)data.HoverHeight);
 
         OSDMap resp = new OSDMap();
@@ -190,6 +199,37 @@ public class AgentPreferencesModule : ISharedRegionModule
 
         httpResponse.RawBuffer = OSDParser.SerializeLLSDXmlBytes(resp);
         httpResponse.StatusCode = (int)HttpStatusCode.OK;
+    }
+
+    /// <summary>
+    /// The region that holds the agent. A simulator process hosts several regions and this module is shared by all of
+    /// them. While an agent moves, the region it left still holds a presence for a short time (a child presence, or a
+    /// root one marked in transit), so a root presence that is not in transit wins, then any root presence, then a child
+    /// presence, then the first region (the answer to the viewer does not depend on the agent being present, only its
+    /// appearance does).
+    /// </summary>
+    private Scene FindSceneOfAgent(UUID agent)
+    {
+        Scene[] scenes;
+        lock (m_scenes)
+            scenes = m_scenes.ToArray();
+
+        Scene rootInTransit = null;
+        Scene child = null;
+        foreach (Scene scene in scenes)
+        {
+            ScenePresence sp = scene.GetScenePresence(agent);
+            if (sp == null || sp.IsDeleted)
+                continue;
+            if (sp.IsChildAgent)
+                child ??= scene;
+            else if (sp.IsInTransit)
+                rootInTransit ??= scene;
+            else
+                return scene;
+        }
+
+        return rootInTransit ?? child ?? (scenes.Length > 0 ? scenes[0] : null);
     }
     #endregion Region module
 }
