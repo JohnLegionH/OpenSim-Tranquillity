@@ -13,7 +13,6 @@ using OpenSim.Region.Framework.Scenes.Serialization;
 using OpenSim.Region.ScriptEngine.Shared.Api;
 using OpenSim.Tests.Common;
 using Xunit;
-using Xunit.Abstractions;
 using LSL_List = OpenSim.Region.ScriptEngine.Shared.LSL_Types.list;
 
 namespace InWorldz.Phlox.Tests;
@@ -62,9 +61,9 @@ public class PrimParamsSitCombatSoundTests
         return sp;
     }
 
-    private static void WaitFor(SchedulerHarness h, Func<IReadOnlyList<string>, bool> done, double seconds = 30)
+    private static void WaitFor(SchedulerHarness h, Func<IReadOnlyList<string>, bool> done, double seconds = TestWait.DefaultSeconds)
     {
-        var until = DateTime.UtcNow.AddSeconds(seconds);
+        var until = DateTime.UtcNow.AddSeconds(TestWait.Cap(seconds));
         while (DateTime.UtcNow < until && !done(h.Said)) h.PumpOnce();
     }
 

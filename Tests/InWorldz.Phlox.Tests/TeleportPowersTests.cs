@@ -15,7 +15,6 @@ using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace InWorldz.Phlox.Tests;
 
@@ -137,9 +136,9 @@ internal sealed class TeleportRig : IDisposable
         return sp;
     }
 
-    public bool PumpUntil(Func<bool> done, int seconds = 30)
+    public bool PumpUntil(Func<bool> done, int seconds = TestWait.DefaultSeconds)
     {
-        var until = DateTime.UtcNow + TimeSpan.FromSeconds(seconds);
+        var until = DateTime.UtcNow + TimeSpan.FromSeconds(TestWait.Cap(seconds));
         while (!done())
         {
             if (DateTime.UtcNow >= until) return false;

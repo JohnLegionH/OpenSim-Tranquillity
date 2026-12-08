@@ -44,6 +44,14 @@ public class SQLiteGridUserData : SQLiteGenericTableHandler<GridUserData>, IGrid
     public SQLiteGridUserData(string connectionString, string realm)
         : base(connectionString, realm, "GridUserStore") {}
 
+    public GridUserData[] GetMany(string[] userIDs)
+    {
+        var found = new List<GridUserData>();
+        foreach (string[] batch in (userIDs ?? []).Distinct().Chunk(GridUserBatch.Size))
+            found.AddRange(Get("UserID", batch));
+        return found.ToArray();
+    }
+
     public new GridUserData Get(string userID)
     {
         GridUserData[] ret = Get("UserID", userID);
@@ -56,9 +64,9 @@ public class SQLiteGridUserData : SQLiteGenericTableHandler<GridUserData>, IGrid
 
     public GridUserData[] GetAll(string userID)
     {
-        using (SQLiteCommand cmd = new SQLiteCommand("select * from " + m_Realm + " where UserID LIKE :userID"))
+        using (SQLiteCommand cmd = new SQLiteCommand("select * from " + m_Realm + " where UserID LIKE :userID ESCAPE '" + SqlLike.Escape + "'"))
         {
-            cmd.Parameters.Add(new SQLiteParameter(":userID", userID + "%"));
+            cmd.Parameters.Add(new SQLiteParameter(":userID", SqlLike.PrefixPattern(userID)));
 
             return DoQuery(cmd);
         }

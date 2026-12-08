@@ -28,6 +28,7 @@ using OpenSim.Framework;
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using Npgsql;
 using OpenMetaverse;
 
 namespace OpenSim.Data.PGSQL;
@@ -45,6 +46,14 @@ public class PGSQLGridUserData : PGSQLGenericTableHandler<GridUserData>,
     {
     }
 
+    public GridUserData[] GetMany(string[] userIDs)
+    {
+        var found = new List<GridUserData>();
+        foreach (string[] batch in (userIDs ?? []).Distinct().Chunk(GridUserBatch.Size))
+            found.AddRange(Get("UserID", batch));
+        return found.ToArray();
+    }
+
     public new GridUserData Get(string userID)
     {
         GridUserData[] ret = Get("UserID", userID);
@@ -57,7 +66,8 @@ public class PGSQLGridUserData : PGSQLGenericTableHandler<GridUserData>,
 
     public GridUserData[] GetAll(string userID)
     {
-        return base.Get(String.Format("\"UserID\" LIKE '{0}%'", userID));
+        return base.Get($"\"UserID\" LIKE :userID ESCAPE '{SqlLike.Escape}'",
+                new NpgsqlParameter("userID", SqlLike.PrefixPattern(userID)));
     }
 
     public GridUserData[] GetOnlineInRegion(UUID regionID)

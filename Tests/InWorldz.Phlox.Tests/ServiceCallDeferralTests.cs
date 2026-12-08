@@ -9,7 +9,6 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using Xunit;
-using Xunit.Abstractions;
 using OpenMetaverse;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
@@ -120,11 +119,12 @@ public class ServiceCallDeferralTests
         return (int)exe.GetType().GetField("m_ServiceThreadsIdle", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(exe)!;
     }
 
-    private static SchedulerHarness Harness(string deferral = "auto", int timeoutMs = 35000)
+    private static SchedulerHarness Harness(string deferral = "auto", int timeoutMs = 35000, bool chatThrottle = true)
         => new SchedulerHarness(cfg =>
         {
             cfg.Configs["InWorldz.Phlox"].Set("ServiceCallDeferral", deferral);
             cfg.Configs["InWorldz.Phlox"].Set("ServiceCallTimeoutMs", timeoutMs.ToString());
+            if (!chatThrottle) cfg.Configs["InWorldz.Phlox"].Set("ChatThrottle", "false");
         });
 
     private static bool PumpUntil(SchedulerHarness h, Func<bool> done, TimeSpan limit)
@@ -159,7 +159,7 @@ default
     }
 }");
         var sw = Stopwatch.StartNew();
-        Assert.True(PumpUntil(h, () => h.Said.Any(m => m.StartsWith("A got")), TimeSpan.FromSeconds(30)), "A never answered: " + string.Join(",", h.Said.TakeLast(5)));
+        Assert.True(PumpUntil(h, () => h.Said.Any(m => m.StartsWith("A got")), TestWait.Default), "A never answered: " + string.Join(",", h.Said.TakeLast(5)));
         var waited = sw.Elapsed;
 
         var said = h.Said.ToList();
@@ -185,7 +185,7 @@ default
         InstallAccountGate(h, id => id == slow ? gate : null);
 
         h.RezScript(@"default { state_entry() { llSetTimerEvent(0.1); } timer() { llSay(0, ""B tick""); } }");
-        Assert.True(PumpUntil(h, () => h.Said.Contains("B tick"), TimeSpan.FromSeconds(30)), "B never ticked");
+        Assert.True(PumpUntil(h, () => h.Said.Contains("B tick"), TestWait.Default), "B never ticked");
 
         int saidAtEntry = -1;
         gate.OnEnter = () => saidAtEntry = h.Said.Count;
@@ -199,7 +199,7 @@ default
         llSay(0, ""A got ["" + n + ""]"");
     }
 }");
-        Assert.True(PumpUntil(h, () => gate.Entered > 0, TimeSpan.FromSeconds(30)), "A's lookup never reached the service: " + string.Join(",", h.Said.TakeLast(5)));
+        Assert.True(PumpUntil(h, () => gate.Entered > 0, TestWait.Default), "A's lookup never reached the service: " + string.Join(",", h.Said.TakeLast(5)));
 
         int TicksSinceEntry() => h.Said.Skip(saidAtEntry).Count(m => m == "B tick");
         PumpUntil(h, () => TicksSinceEntry() >= TicksWhileWaiting || gate.Inside == 0, TimeSpan.FromSeconds(30));
@@ -208,7 +208,7 @@ default
         bool answeredEarly = h.Said.Any(m => m.StartsWith("A got"));
 
         gate.Open();
-        Assert.True(PumpUntil(h, () => h.Said.Any(m => m.StartsWith("A got")), TimeSpan.FromSeconds(30)), "A never answered: " + string.Join(",", h.Said.TakeLast(5)));
+        Assert.True(PumpUntil(h, () => h.Said.Any(m => m.StartsWith("A got")), TestWait.Default), "A never answered: " + string.Join(",", h.Said.TakeLast(5)));
         return (ticks, stillHeld, answeredEarly, h.Said.First(m => m.StartsWith("A got")));
     }
 
@@ -240,22 +240,42 @@ default
     }
 
     /// <summary>
-    /// Timeout: the first call outlives the deadline and the script resumes with the function's failure
-    /// value. Its answer then arrives WHILE the script is parked in the second call; the sequence number
-    /// must drop it, or the second call would return the first user's name.
+    /// A call's deadline is read from the engine clock (Clock), so these tests stop that clock and move it by hand: a call
+    /// times out only when the test moves the clock past its deadline, never because the machine is slow. The clock is
+    /// process-wide, hence "phlox-state"; the rest of the class runs in parallel.
     /// </summary>
-    [Fact]
-    public void TimeoutResumesWithTheFailureValueAndTheLateAnswerIsDropped()
+    [Collection("phlox-state")]
+    public class WithTheEngineClockStopped : IDisposable
     {
-        using var h = Harness(timeoutMs: 2000);
-        using var firstGate = new ServiceGate();
-        using var secondGate = new ServiceGate();
-        var first = UUID.Random(); var second = UUID.Random();
-        UserAccountHelpers.CreateUserWithInventory(h.Scene, "First", "User", first, "pw");
-        UserAccountHelpers.CreateUserWithInventory(h.Scene, "Second", "User", second, "pw");
-        InstallAccountGate(h, id => id == first ? firstGate : id == second ? secondGate : null);
+        private readonly ITestOutputHelper _out;
+        private long m_now = 1_000_000;
 
-        h.RezScript(@"
+        public WithTheEngineClockStopped(ITestOutputHelper output)
+        {
+            _out = output;
+            InWorldz.Phlox.Util.Clock.SetSourceForTesting(() => (ulong)System.Threading.Interlocked.Read(ref m_now));
+        }
+
+        public void Dispose() => InWorldz.Phlox.Util.Clock.SetSourceForTesting(null);
+
+        /// <summary>
+        /// Timeout: the first call outlives the deadline and the script resumes with the function's failure
+        /// value. Its answer then arrives WHILE the script is parked in the second call; the sequence number
+        /// must drop it, or the second call would return the first user's name. The second call's deadline is
+        /// never reached: the clock does not move after the first times out.
+        /// </summary>
+        [Fact]
+        public void TimeoutResumesWithTheFailureValueAndTheLateAnswerIsDropped()
+        {
+            using var h = Harness(timeoutMs: 2000, chatThrottle: false);   // llSay's chat pause would wait on the stopped clock
+            using var firstGate = new ServiceGate();
+            using var secondGate = new ServiceGate();
+            var first = UUID.Random(); var second = UUID.Random();
+            UserAccountHelpers.CreateUserWithInventory(h.Scene, "First", "User", first, "pw");
+            UserAccountHelpers.CreateUserWithInventory(h.Scene, "Second", "User", second, "pw");
+            InstallAccountGate(h, id => id == first ? firstGate : id == second ? secondGate : null);
+
+            h.RezScript(@"
 default
 {
     state_entry()
@@ -267,19 +287,23 @@ default
         llSay(0, ""done"");
     }
 }");
-        // The first call is held past its deadline: the script resumes with the failure value and parks in the second.
-        Assert.True(PumpUntil(h, () => h.Said.Any(m => m.StartsWith("T1")) && secondGate.Inside > 0, TimeSpan.FromSeconds(30)), string.Join(",", h.Said));
-        Assert.Equal(1, firstGate.Inside);
-        // The first answer arrives now, while the script waits on the second; its thread is idle once that answer is handled.
-        firstGate.Open();
-        Assert.True(PumpUntil(h, () => firstGate.Inside == 0 && IdleServiceThreads(h) > 0, TimeSpan.FromSeconds(30)), "the first call's thread never finished");
-        Assert.Equal(1, secondGate.Inside);
-        secondGate.Open();
-        Assert.True(PumpUntil(h, () => h.Said.Contains("done"), TimeSpan.FromSeconds(30)), string.Join(",", h.Said));
-        h.PumpFor(TimeSpan.FromMilliseconds(500));
-        var said = h.Said.Where(m => m.StartsWith("T") || m == "done").ToList();
-        _out.WriteLine("said: " + string.Join(" | ", said));
-        Assert.Equal(new[] { "T1 []", "T2 [Second User]", "done" }, said);
+            // The first call is held at its gate; moving the clock past its deadline times it out, and the script
+            // resumes with the failure value and parks in the second.
+            Assert.True(PumpUntil(h, () => firstGate.Inside == 1, TestWait.Default), "the first call never reached the service");
+            System.Threading.Interlocked.Add(ref m_now, 2001);
+            Assert.True(PumpUntil(h, () => h.Said.Any(m => m.StartsWith("T1")) && secondGate.Inside > 0, TestWait.Default), string.Join(",", h.Said));
+            Assert.Equal(1, firstGate.Inside);
+            // The first answer arrives now, while the script waits on the second; its thread is idle once that answer is handled.
+            firstGate.Open();
+            Assert.True(PumpUntil(h, () => firstGate.Inside == 0 && IdleServiceThreads(h) > 0, TestWait.Default), "the first call's thread never finished");
+            Assert.Equal(1, secondGate.Inside);
+            secondGate.Open();
+            Assert.True(PumpUntil(h, () => h.Said.Contains("done"), TestWait.Default), string.Join(",", h.Said));
+            h.PumpFor(TimeSpan.FromMilliseconds(500));
+            var said = h.Said.Where(m => m.StartsWith("T") || m == "done").ToList();
+            _out.WriteLine("said: " + string.Join(" | ", said));
+            Assert.Equal(new[] { "T1 []", "T2 [Second User]", "done" }, said);
+        }
     }
 
     /// <summary>
@@ -307,16 +331,16 @@ default
         llSay(0, ""got ["" + n + ""]"");
     }
 }");
-        Assert.True(PumpUntil(h, () => firstGate.Inside > 0, TimeSpan.FromSeconds(30)), "never parked in the first call: " + string.Join(",", h.Said));
+        Assert.True(PumpUntil(h, () => firstGate.Inside > 0, TestWait.Default), "never parked in the first call: " + string.Join(",", h.Said));
         h.Prim.Description = second.ToString();
         h.Scene.EventManager.TriggerScriptReset(h.Prim.LocalId, item);
-        Assert.True(PumpUntil(h, () => secondGate.Inside > 0, TimeSpan.FromSeconds(30)), "the reset run never parked in its own call: " + string.Join(",", h.Said));
+        Assert.True(PumpUntil(h, () => secondGate.Inside > 0, TestWait.Default), "the reset run never parked in its own call: " + string.Join(",", h.Said));
         // The first run's answer arrives now, while the reset run waits on its own call; its thread is idle once that answer is handled.
         firstGate.Open();
-        Assert.True(PumpUntil(h, () => firstGate.Inside == 0 && IdleServiceThreads(h) > 0, TimeSpan.FromSeconds(30)), "the first call's thread never finished");
+        Assert.True(PumpUntil(h, () => firstGate.Inside == 0 && IdleServiceThreads(h) > 0, TestWait.Default), "the first call's thread never finished");
         Assert.Equal(1, secondGate.Inside);
         secondGate.Open();
-        Assert.True(PumpUntil(h, () => h.Said.Any(m => m.StartsWith("got")), TimeSpan.FromSeconds(30)), string.Join(",", h.Said));
+        Assert.True(PumpUntil(h, () => h.Said.Any(m => m.StartsWith("got")), TestWait.Default), string.Join(",", h.Said));
         h.PumpFor(TimeSpan.FromMilliseconds(500));
         var got = h.Said.Where(m => m.StartsWith("got")).ToList();
         _out.WriteLine("said: " + string.Join(" | ", got));
@@ -342,7 +366,7 @@ default
         var count = exe.GetType().GetProperty("ServiceThreadCount", BindingFlags.NonPublic | BindingFlags.Instance)!;
         int max = 0;
         void Sample() => max = Math.Max(max, (int)count.GetValue(exe)!);
-        Assert.True(PumpUntil(h, () => { Sample(); return gate.Inside >= 3; }, TimeSpan.FromSeconds(30)), $"only {gate.Inside} calls reached the service");
+        Assert.True(PumpUntil(h, () => { Sample(); return gate.Inside >= 3; }, TestWait.Default), $"only {gate.Inside} calls reached the service");
         gate.Open();
         PumpUntil(h, () => { Sample(); return h.Said.Count(m => m.StartsWith("storm")) == ids.Count; }, TimeSpan.FromSeconds(30));
         _out.WriteLine($"answered {h.Said.Count(m => m.StartsWith("storm"))}/{ids.Count}; service threads peaked at {max}");

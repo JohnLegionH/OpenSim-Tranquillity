@@ -432,7 +432,7 @@ public sealed class SchedulerHarness : IDisposable
     {
         var loaderDoWork = m_loader.GetType().GetMethod("DoWork");
         var exeDoWork = m_exe.GetType().GetMethod("DoWork");
-        var until = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        var until = DateTime.UtcNow + TestWait.Default;
         while (DateTime.UtcNow < until)
         {
             var l = loaderDoWork!.Invoke(m_loader, null);
@@ -440,7 +440,7 @@ public sealed class SchedulerHarness : IDisposable
             if (!Pending(l) && !AnyLoadOutstanding()) break;
             System.Threading.Thread.Sleep(1);
         }
-        PumpUntilIdle(TimeSpan.FromSeconds(30));
+        PumpUntilIdle(TestWait.Default);
     }
 
     /// <summary>Probe: the interpreter's RuntimeState, by reflection.</summary>
@@ -577,7 +577,7 @@ public sealed class SchedulerHarness : IDisposable
     }
 
     /// <summary>
-    /// Pump both schedulers until <paramref name="done"/> holds, or <paramref name="cap"/> (30 s by default)
+    /// Pump both schedulers until <paramref name="done"/> holds, or <paramref name="cap"/> (the TestWait ceiling by default)
     /// passes; false on the cap. The shape of every "wait for the result" in this project: a fixed window followed by
     /// an assert that something DID happen fails when a loaded machine is slower than the window, so the window
     /// becomes this. A window that proves something did NOT happen stays a fixed window.
@@ -586,7 +586,7 @@ public sealed class SchedulerHarness : IDisposable
     {
         var loaderDoWork = m_loader.GetType().GetMethod("DoWork");
         var exeDoWork = m_exe.GetType().GetMethod("DoWork");
-        var until = DateTime.UtcNow + (cap ?? TimeSpan.FromSeconds(30));
+        var until = DateTime.UtcNow + (cap ?? TestWait.Default);
         while (!done())
         {
             if (DateTime.UtcNow >= until) return false;
@@ -685,6 +685,28 @@ public sealed class SchedulerHarness : IDisposable
         };
         m_exe.GetType().GetMethod("PostEvent")!.Invoke(m_exe, new object[] { itemId, evt });
     }
+
+    /// <summary>Post an event of the given type with one integer argument, as <see cref="PostTouch"/> does.</summary>
+    public void PostEventOf(UUID itemId, global::InWorldz.Phlox.Types.SupportedEventList.Events type)
+    {
+        var evt = new global::InWorldz.Phlox.VM.PostedEvent { EventType = type, Args = new object[] { 1 } };
+        m_exe.GetType().GetMethod("PostEvent")!.Invoke(m_exe, new object[] { itemId, evt });
+    }
+
+    /// <summary>Post a grab update (a touch() carrying the latest detect data) the way the region does while a prim is held.</summary>
+    public void PostGrabUpdate(UUID itemId)
+    {
+        var evt = new global::InWorldz.Phlox.VM.PostedEvent
+        {
+            EventType = global::InWorldz.Phlox.Types.SupportedEventList.Events.TOUCH,
+            Args = new object[] { 1 },
+        };
+        m_exe.GetType().GetMethod("PostGrabUpdate")!.Invoke(m_exe, new object[] { itemId, evt });
+    }
+
+    /// <summary>Hold the prim's scripts for a crossing, or end the hold as a failed crossing does.</summary>
+    public void RequestCrossingHold(bool hold)
+        => ((global::Phlox.ScriptEngine.PhloxExecutionScheduler)m_exe).RequestCrossingHold(Prim.ParentGroup, hold);
 
     /// <summary>The live interpreter for an item, or null if the scheduler never created one.</summary>
     public object InterpreterFor(UUID itemId)

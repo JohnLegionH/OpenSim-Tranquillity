@@ -41,6 +41,7 @@ public class MySQLGroupsData : IGroupsData
     private MySqlGroupsInvitesHandler m_Invites;
     private MySqlGroupsNoticesHandler m_Notices;
     private MySqlGroupsPrincipalsHandler m_Principals;
+    private MySqlGroupsBansHandler m_Bans;
 
     public MySQLGroupsData(string connectionString, string realm)
     {
@@ -51,6 +52,7 @@ public class MySQLGroupsData : IGroupsData
         m_Invites = new MySqlGroupsInvitesHandler(connectionString, realm + "_invites");
         m_Notices = new MySqlGroupsNoticesHandler(connectionString, realm + "_notices");
         m_Principals = new MySqlGroupsPrincipalsHandler(connectionString, realm + "_principals");
+        m_Bans = new MySqlGroupsBansHandler(connectionString, realm + "_bans");
     }
 
     #region groups table
@@ -80,11 +82,9 @@ public class MySQLGroupsData : IGroupsData
     public GroupData[] RetrieveGroups(string pattern)
     {
         if (string.IsNullOrEmpty(pattern))
-            pattern = "1";
-        else
-            pattern = string.Format("Name LIKE '%{0}%'", MySqlHelper.EscapeString(pattern));
+            return m_Groups.Get("ShowInList=1");
 
-        return m_Groups.Get(string.Format("ShowInList=1 AND ({0})", pattern));
+        return m_Groups.SearchListed(pattern);
     }
 
     public bool DeleteGroup(UUID groupID)
@@ -343,6 +343,32 @@ public class MySQLGroupsData : IGroupsData
         return null;
     }
 
+    #region bans table
+    public BanData[] RetrieveBans(UUID groupID) => m_Bans.Get("GroupID", groupID.ToString());
+
+    public BanData RetrieveBan(UUID groupID, string principalID)
+    {
+        BanData[] bans = m_Bans.Get(new string[] { "GroupID", "PrincipalID" }, new string[] { groupID.ToString(), principalID });
+        return bans.Length > 0 ? bans[0] : null;
+    }
+
+    public bool StoreBan(BanData data) => m_Bans.Store(data);
+
+    public bool DeleteBan(UUID groupID, string principalID)
+        => m_Bans.Delete(new string[] { "GroupID", "PrincipalID" }, new string[] { groupID.ToString(), principalID });
+    #endregion
+
+    #region lookups of many rows
+    public GroupData[] RetrieveGroupsByID(UUID[] groupIDs)
+        => GroupsBatch.Get(groupIDs ?? [], ids => m_Groups.Get("GroupID", ids));
+
+    public RoleData[] RetrieveRolesOfGroups(UUID[] groupIDs)
+        => GroupsBatch.Get(groupIDs ?? [], ids => m_Roles.Get("GroupID", ids));
+
+    public RoleMembershipData[] RetrievePrincipalRoles(string principalID)
+        => m_RoleMembership.Get("PrincipalID", principalID);
+    #endregion
+
     #endregion
 }
 
@@ -359,6 +385,19 @@ public class MySqlGroupsGroupsHandler : MySQLGenericTableHandler<GroupData>
     {
     }
 
+    /// <summary>
+    /// The listed groups whose name contains <paramref name="text"/>. The text is a parameter, never part of the
+    /// statement, and its % and _ match only themselves.
+    /// </summary>
+    public GroupData[] SearchListed(string text)
+    {
+        using (MySqlCommand cmd = new MySqlCommand())
+        {
+            cmd.CommandText = $"select * from {m_Realm} where ShowInList=1 AND Name LIKE ?pattern ESCAPE '{SqlLike.Escape}'";
+            cmd.Parameters.AddWithValue("?pattern", "%" + SqlLike.PrefixPattern(text));
+            return DoQuery(cmd);
+        }
+    }
 }
 
 public class MySqlGroupsMembershipHandler : MySQLGenericTableHandler<MembershipData>
@@ -470,6 +509,16 @@ public class MySqlGroupsPrincipalsHandler : MySQLGenericTableHandler<PrincipalDa
     }
 
     public MySqlGroupsPrincipalsHandler(string connectionString, string realm)
+        : base(connectionString, realm, string.Empty)
+    {
+    }
+}
+
+public class MySqlGroupsBansHandler : MySQLGenericTableHandler<BanData>
+{
+    protected override Assembly Assembly => GetType().Assembly;
+
+    public MySqlGroupsBansHandler(string connectionString, string realm)
         : base(connectionString, realm, string.Empty)
     {
     }
