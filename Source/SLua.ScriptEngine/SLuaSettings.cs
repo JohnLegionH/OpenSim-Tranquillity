@@ -136,13 +136,7 @@ namespace SLua.ScriptEngine
             s.MaxEventQueue = ReadInt(c, "MaxEventQueue", s.MaxEventQueue, 1, 100000, log);
             s.EventFrontOfRing = c.GetBoolean("EventFrontOfRing", s.EventFrontOfRing);
             s.ClaimHeaderlessScripts = c.GetBoolean("ClaimHeaderlessScripts", s.ClaimHeaderlessScripts);
-            s.KillAfterPunishments = ReadInt(c, "KillAfterPunishments", s.KillAfterPunishments, 0, 100000, log);
-            if (s.KillAfterPunishments < 1)
-            {
-                // The kill rule is never switched off by a setting: 0 means one.
-                log.Warn($"[{EngineIdentity.ConfigSection}] KillAfterPunishments = 0 must be at least 1; using 1");
-                s.KillAfterPunishments = 1;
-            }
+            s.KillAfterPunishments = ReadInt(c, "KillAfterPunishments", s.KillAfterPunishments, 1, 100000, log);
             s.StateSaveIntervalMs = ReadInt(c, "StateSaveIntervalMs", s.StateSaveIntervalMs, 100, 3600000, log);
             s.SaveScriptState = c.GetBoolean("SaveScriptState", s.SaveScriptState);
             s.ErrorRateLimit = c.GetBoolean("ErrorRateLimit", s.ErrorRateLimit);
