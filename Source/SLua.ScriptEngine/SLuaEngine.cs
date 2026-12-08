@@ -42,7 +42,7 @@ namespace SLua.ScriptEngine
         public event ObjectRemoved OnObjectRemoved;
 #pragma warning restore CS0067
 
-        public SLuaEngine() : this(new RegionLog(), NativeRuntime.GateForEngine) { m_makesItsStore = true; }
+        public SLuaEngine() : this(new RegionLog(), NativeRuntime.GateForEngine, makesItsStore: true) { }
 
         private readonly IEngineLog m_log;
         private readonly RuntimeLoader m_loadRuntime;
@@ -50,10 +50,10 @@ namespace SLua.ScriptEngine
         private bool m_enabled;
         private Scene m_scene;
 
-        private ISavedStateStore m_store;
+        private volatile ISavedStateStore m_store;
 
         /// <summary>The engine's own database of saved script state, when it keeps one (the store it was given, or the one it made).</summary>
-        private SqliteStateStore m_stateStore;
+        private volatile SqliteStateStore m_stateStore;
 
         /// <summary>The database this engine made itself and so closes when the region goes; null for a store it was given.</summary>
         private SqliteStateStore m_ownedStateStore;
@@ -128,8 +128,9 @@ namespace SLua.ScriptEngine
         private readonly Dictionary<UUID, ScriptRecord> m_records = new Dictionary<UUID, ScriptRecord>();
 
         internal SLuaEngine(IEngineLog log, RuntimeLoader loadRuntime, ISavedStateStore store = null, LoaderFactory loaderFactory = null,
-            SchedulerFactory schedulerFactory = null, IScriptMessages messages = null)
+            SchedulerFactory schedulerFactory = null, IScriptMessages messages = null, bool makesItsStore = false)
         {
+            m_makesItsStore = makesItsStore;
             m_log = log;
             m_loadRuntime = loadRuntime;
             m_store = store ?? new EmptyStateStore();
@@ -375,16 +376,26 @@ namespace SLua.ScriptEngine
         /// <summary>Writes what the scheduler handed over and closes the database the engine made.</summary>
         private void CloseStateStore()
         {
-            try { m_stateStore?.Flush(); }
+            SqliteStateStore open = m_stateStore;
+            try { open?.Flush(); }
             catch (Exception e) { m_log.Error("The saved script state could not be written out: " + e.Message); }
+            m_stateStore = null;
             if (m_ownedStateStore != null)
             {
+                // The region, the loader and the workers ask the engine's store from their own threads: they are answered from the
+                // empty store before the database is closed under them.
+                m_store = new EmptyStateStore();
+                OwnedStoreClosing?.Invoke();
                 m_ownedStateStore.Dispose();
                 m_ownedStateStore = null;
-                m_store = new EmptyStateStore();
             }
-            m_stateStore = null;
         }
+
+        /// <summary>The store the engine answers from now.</summary>
+        internal ISavedStateStore StoreInUse => m_store;
+
+        /// <summary>Called when the database the engine made is about to be closed; a test looks at what the engine answers from then.</summary>
+        internal Action OwnedStoreClosing;
 
         /// <summary>The loader the engine runs with: the compile cache in the engine's folder (unless switched off), the region's asset service for text, scripts held as compiled bytes.</summary>
         private static IScriptLoader DefaultLoader(SLuaSettings settings, IEngineLog log, Scene scene)
