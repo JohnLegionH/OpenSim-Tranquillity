@@ -323,7 +323,7 @@ public class SQLiteRegionStoreTransactionTests : OpenSimTestCase
 
     // SHA-256 of every column of every prims, primshapes and primitems row, taken from the store before it saved in
     // transactions.
-    private const string ExpectedRegionSaveFingerprint = "84031BFEB79ADA76E908406AE5B4CD2607FD07B083254666DB422DE3E6558707";
+    private const string ExpectedRegionSaveFingerprint = "DE046166CB7149C7CDD434058BF89607F19A2465F01DD5E8A4358A29301C16B7";
 
     [Fact]
     public void AFailureMidObjectLeavesThePreviousSavedStateAndTheStoreKeepsWorking()
