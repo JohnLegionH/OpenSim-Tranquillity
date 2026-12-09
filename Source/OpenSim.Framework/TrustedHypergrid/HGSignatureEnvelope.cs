@@ -149,12 +149,18 @@ public static class HGSignatureEnvelope
     /// <c>False</c> as a string, a map, or <c>'L'</c> + the item count (4 bytes, big-endian) + the items in order (an ArrayList or an array).</item>
     /// </list>
     /// The transport signature fields (<c>tg_*</c>, <c>X-TG-*</c>) are left out. The sender's URI, when given, is added to the map as the
-    /// string entry <c>tg_uri</c>, so it is signed once however it travelled. Returns false, with <paramref name="payload"/> null, when a
+    /// string entry <c>tg_uri</c>, so it is signed once however it travelled. A region pass (<paramref name="senderPass"/>, base64), when given,
+    /// is added the same way as the string entry <c>tg_pass</c>, so a pass swapped on the wire fails verification; without one the bytes are
+    /// exactly those of a call that never had the parameter. Returns false, with <paramref name="payload"/> null, when a
     /// value is of a type the encoding does not define (including an empty Hashtable and any number but int and double), a key is not a string, or nesting is deeper than
     /// <see cref="MaxDepthV2"/>: such a call is not signed.
     /// </summary>
     public static bool TryBuildCanonicalPayloadV2(
         string method, string isoTimestamp, string nonceBase64, IDictionary parameters, string senderUri, out byte[] payload)
+        => TryBuildCanonicalPayloadV2(method, isoTimestamp, nonceBase64, parameters, senderUri, null, out payload);
+
+    public static bool TryBuildCanonicalPayloadV2(
+        string method, string isoTimestamp, string nonceBase64, IDictionary parameters, string senderUri, string senderPass, out byte[] payload)
     {
         payload = null;
         try
@@ -173,6 +179,8 @@ public static class HGSignatureEnvelope
             }
             if (!string.IsNullOrEmpty(senderUri))
                 entries[SignatureMaterial.XmlRpcUri] = senderUri;
+            if (!string.IsNullOrEmpty(senderPass))
+                entries[SignatureMaterial.XmlRpcPass] = senderPass;
 
             using var ms = new System.IO.MemoryStream(256);
             WriteString(ms, DomainTagV2);

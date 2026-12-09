@@ -166,6 +166,10 @@ public sealed class GridKeypair
         return created;
     }
 
+    /// <summary>Issue a region pass for <paramref name="subjectPublicKey"/>; see <see cref="HGRegionPass.Issue"/>.</summary>
+    public byte[] IssuePass(byte[] subjectPublicKey, DateTime notBeforeUtc, TimeSpan lifetime)
+        => HGRegionPass.Issue(this, subjectPublicKey, notBeforeUtc, lifetime);
+
     private static string ComputeFingerprint(byte[] publicKey)
     {
         byte[] hash = SHA256.HashData(publicKey);

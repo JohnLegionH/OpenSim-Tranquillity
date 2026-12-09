@@ -56,6 +56,18 @@ public sealed class GridSignatureSigner
     {
     }
 
+    /// <summary>The base64 region pass sent as <c>tg_pass</c>; null when this signer signs as the grid itself.</summary>
+    public string Pass { get; }
+
+    /// <summary>
+    /// A signer for a region: <paramref name="regionKeypair"/> signs, and <paramref name="pass"/> (issued by the grid for that
+    /// key) travels with each call so the far side can resolve the grid.
+    /// </summary>
+    public GridSignatureSigner(GridKeypair regionKeypair, string homeUri, byte[] pass) : this(regionKeypair, homeUri)
+    {
+        Pass = pass == null ? null : Convert.ToBase64String(pass);
+    }
+
     public GridSignatureSigner(GridKeypair keypair, string homeUri)
     {
         m_keypair = keypair ?? throw new ArgumentNullException(nameof(keypair));
@@ -75,7 +87,7 @@ public sealed class GridSignatureSigner
         string nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(HGSignatureEnvelope.NonceByteLength));
         // HomeUri (tg_uri) is signed with the parameters so it cannot be rewritten on the wire (R-2);
         // null adds nothing.
-        if (!HGSignatureEnvelope.TryBuildCanonicalPayloadV2(method, timestamp, nonce, parameters, HomeUri, out byte[] payload))
+        if (!HGSignatureEnvelope.TryBuildCanonicalPayloadV2(method, timestamp, nonce, parameters, HomeUri, Pass, out byte[] payload))
         {
             s_unsignedLog.Log(m_log, LogLevel.Information,
                 "[TRUSTED HG]: {0} carries a parameter type the signature format cannot encode; sending it unsigned.", method);
@@ -95,6 +107,7 @@ public sealed class GridSignatureSigner
             Signature = Convert.ToBase64String(signature),
             Uri = HomeUri,
             Version = HGSignatureEnvelope.VersionV2,
+            Pass = Pass,
         };
     }
 

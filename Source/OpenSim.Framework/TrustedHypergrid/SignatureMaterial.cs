@@ -62,6 +62,10 @@ public sealed class SignatureMaterial
     /// <c>tg_ver</c> was signed in the v1 format (HGSignatureEnvelope).
     /// </summary>
     public const string XmlRpcVersion = "tg_ver";
+    /// <summary>
+    /// Seventh key: a region pass (base64), present when a region signs for its grid. <c>tg_key</c> is then the region's key.
+    /// </summary>
+    public const string XmlRpcPass = "tg_pass";
 
     // HTTP header names.
     public const string HeaderKey = "X-TG-Key";
@@ -70,6 +74,7 @@ public sealed class SignatureMaterial
     public const string HeaderSignature = "X-TG-Signature";
     public const string HeaderUri = "X-TG-Uri";
     public const string HeaderVersion = "X-TG-Version";
+    public const string HeaderPass = "X-TG-Pass";
 
     /// <summary>Base64 Ed25519 public key (32 bytes) of the sender.</summary>
     public string Key { get; set; }
@@ -85,6 +90,9 @@ public sealed class SignatureMaterial
     /// <see cref="HGSignatureEnvelope.VersionV2"/> is a format this code does not know.
     /// </summary>
     public string Version { get; set; }
+
+    /// <summary>Base64 region pass (see <see cref="HGRegionPass"/>); null/empty when the call is signed by the grid key itself.</summary>
+    public string Pass { get; set; }
 
     /// <summary>UTC timestamp, ISO-8601 seconds.</summary>
     public string Timestamp { get; set; }
@@ -116,6 +124,7 @@ public sealed class SignatureMaterial
             Signature = h[XmlRpcSignature] as string,
             Uri = h[XmlRpcUri] as string,
             Version = h.ContainsKey(XmlRpcVersion) ? (h[XmlRpcVersion]?.ToString() ?? string.Empty) : null,
+            Pass = h[XmlRpcPass] as string,
         };
     }
 
@@ -129,6 +138,8 @@ public sealed class SignatureMaterial
             h[XmlRpcUri] = Uri;        // absent when unknown, so the request stays byte-identical to a request without it
         if (!string.IsNullOrEmpty(Version))
             h[XmlRpcVersion] = Version;
+        if (!string.IsNullOrEmpty(Pass))
+            h[XmlRpcPass] = Pass;
     }
 
     // ---- HTTP transport (headers) ------------------------------------------
@@ -145,6 +156,7 @@ public sealed class SignatureMaterial
             Signature = headers[HeaderSignature],
             Uri = headers[HeaderUri],
             Version = headers[HeaderVersion],
+            Pass = headers[HeaderPass],
         };
     }
 
@@ -158,5 +170,7 @@ public sealed class SignatureMaterial
             headers[HeaderUri] = Uri;
         if (!string.IsNullOrEmpty(Version))
             headers[HeaderVersion] = Version;
+        if (!string.IsNullOrEmpty(Pass))
+            headers[HeaderPass] = Pass;
     }
 }

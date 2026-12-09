@@ -169,7 +169,14 @@ public static class TrustedHypergridHooks
     {
         try
         {
+            // Through a region pass the caller is the issuing grid: its key is what the registry records, not the region's.
             byte[] publicKey = Convert.FromBase64String(material.Key);
+            if (!string.IsNullOrEmpty(material.Pass))
+            {
+                if (!HGRegionPass.TryDecode(Convert.FromBase64String(material.Pass), out RegionPass pass))
+                    return ctx;
+                publicKey = pass.IssuerKey;
+            }
             string fingerprint = HGSignatureEnvelope.Sha256Hex(publicKey);
             recorder.RecordPresentedKey(claimedHomeUri, publicKey, fingerprint, now);
 

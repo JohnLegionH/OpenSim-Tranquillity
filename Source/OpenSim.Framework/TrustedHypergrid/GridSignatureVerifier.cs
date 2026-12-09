@@ -56,6 +56,7 @@ public sealed class GridSignatureVerifier
     private static readonly RateLimitedLog s_versionLog = new();
     private static readonly RateLimitedLog s_v1ShapeLog = new();
     private static readonly RateLimitedLog s_v2EncodeLog = new();
+    private static readonly RateLimitedLog s_passLog = new();
 
     private readonly IGridTrustLookup m_lookup;
     private readonly NonceCache m_nonces;
@@ -66,6 +67,19 @@ public sealed class GridSignatureVerifier
     {
         m_lookup = lookup;
         m_nonces = nonces ?? new NonceCache();
+    }
+
+    private static bool TryDecodePass(string base64, out RegionPass pass)
+    {
+        pass = null;
+        try
+        {
+            return HGRegionPass.TryDecode(Convert.FromBase64String(base64), out pass);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -99,6 +113,32 @@ public sealed class GridSignatureVerifier
                 return GridTrustContext.Open;
             }
 
+            // A region pass: tg_key is then the region's key, and the grid the call speaks for is the pass's issuer. Every check
+            // on the pass itself is made here; the call's own signature is checked below against tg_key. Passes exist only in
+            // format 2, so a pass on a call without tg_ver 2 is not read at all.
+            byte[] identityKey = publicKey;
+            if (!string.IsNullOrEmpty(material.Pass))
+            {
+                string passProblem = null;
+                if (material.Version != HGSignatureEnvelope.VersionV2)
+                    passProblem = "a region pass is only valid on a format 2 call";
+                else if (!TryDecodePass(material.Pass, out RegionPass pass))
+                    passProblem = "the region pass cannot be read";
+                else if (!HGRegionPass.TryValidate(pass, nowUtc, out passProblem))
+                { }
+                else if (!publicKey.AsSpan().SequenceEqual(pass.SubjectKey))
+                    passProblem = "the call key is not the subject of the region pass";
+                else
+                    identityKey = pass.IssuerKey;
+
+                if (passProblem != null)
+                {
+                    s_passLog.Log(m_log, LogLevel.Information, "[TRUSTED HG]: {0}; classifying Open.", passProblem);
+                    return GridTrustContext.Open;
+                }
+            }
+            string identityFingerprint = HGSignatureEnvelope.Sha256Hex(identityKey);
+
             // Freshness: timestamp must be within ±tolerance of now (§5).
             if (!HGSignatureEnvelope.TryParseTimestamp(material.Timestamp, out DateTime ts))
             {
@@ -111,7 +151,7 @@ public sealed class GridSignatureVerifier
             {
                 // The signature has not been checked yet, so the key is only a claim. A key that is in the registry is worth a
                 // Warning: its grid is being served as Open because of a clock, and the operator can fix that.
-                string skewFingerprint = HGSignatureEnvelope.Sha256Hex(publicKey);
+                string skewFingerprint = identityFingerprint;
                 if (m_lookup != null && m_lookup.TryResolveByFingerprint(skewFingerprint, out _, out _))
                 {
                     s_skewRegisteredLog.Log(m_log, LogLevel.Warning,
@@ -152,7 +192,7 @@ public sealed class GridSignatureVerifier
             else if (material.Version == HGSignatureEnvelope.VersionV2)
             {
                 if (!HGSignatureEnvelope.TryBuildCanonicalPayloadV2(
-                        method, material.Timestamp, material.Nonce, parameters, material.Uri, out payload))
+                        method, material.Timestamp, material.Nonce, parameters, material.Uri, material.Pass, out payload))
                 {
                     s_v2EncodeLog.Log(m_log, LogLevel.Information,
                         "[TRUSTED HG]: v2 signature on a call whose parameters the v2 encoding cannot represent; classifying Open.");
@@ -183,10 +223,11 @@ public sealed class GridSignatureVerifier
                 return GridTrustContext.Open;
             }
 
-            // Verified. Resolve tier from the registry; unknown-but-verified is Open (§3).
+            // Verified. Resolve tier from the registry; unknown-but-verified is Open (§3). Through a pass the caller is the issuing
+            // grid, never the region key.
             int tier = GridTrustContext.TierOpen;
             UUID gridId = UUID.Zero;
-            if (m_lookup != null && m_lookup.TryResolveByFingerprint(fingerprint, out UUID resolvedId, out int resolvedTier))
+            if (m_lookup != null && m_lookup.TryResolveByFingerprint(identityFingerprint, out UUID resolvedId, out int resolvedTier))
             {
                 gridId = resolvedId;
                 tier = resolvedTier;

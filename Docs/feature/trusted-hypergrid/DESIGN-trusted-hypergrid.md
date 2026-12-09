@@ -121,7 +121,7 @@ value can run into the next field. The signed bytes are, in order:
 A **map** is the byte `H`, the entry count (4 bytes, big-endian), then each entry as its key (a string) followed
 by its value. Entries are sorted by key in ordinal order (`StringComparer.Ordinal`). The top level is a map of the call's own
 parameters, leaving out every `tg_*` / `X-TG-*` entry; when the sender has a URI it is added as the string entry
-`tg_uri`, so it is signed once however it travelled and rewriting it in transit breaks the signature.
+`tg_uri`, so it is signed once however it travelled and rewriting it in transit breaks the signature. A call that carries a region pass (below) adds it the same way, as the string entry `tg_pass`.
 
 A **value** is one of:
 
@@ -167,6 +167,73 @@ Signed bytes (hex, split at field boundaries):
 ```
 
 Signature (hex): `079ab25caa3707af8a77ce9d55fd6feae6f946f55892b3c8cd2838300e1743b29e563d96563c025f620eb7b703eba2c9b6a7a456686066e5534fa8e5c0c8bb02`
+
+### Region passes (`HGRegionPass`)
+
+A region server need not hold the grid's private key. The grid issues the region a **pass**: a signed statement that
+the region's public key (the *subject*) may sign calls for the grid (the *issuer*) between two instants. The region signs
+its calls with its own key and sends the pass with them. A call without a pass is encoded and checked exactly as above.
+
+**Pass bytes.** Same length-prefixed rules as format 2, under a different domain tag so a signature made for a pass can never
+be read as a call signature. A string is its UTF-8 length (4 bytes, big-endian) then those bytes; a key and the signature are
+written the same way, as a length-prefixed byte string.
+
+| # | Field | Encoding |
+|---|---|---|
+| 1 | domain tag | string `OpenSim-TrustedHG-Pass` |
+| 2 | pass version | string `1` |
+| 3 | issuer public key | 32 bytes, length-prefixed |
+| 4 | subject public key | 32 bytes, length-prefixed |
+| 5 | not_before | string, `yyyy-MM-ddTHH:mm:ssZ` (UTC) |
+| 6 | not_after | string, same format |
+| 7 | issuer signature | Ed25519 over fields 1 to 6 as written above, 64 bytes, length-prefixed |
+
+The encoded pass is fields 1 to 7 in order and nothing else. On the wire it is base64 in `tg_pass` (header `X-TG-Pass`).
+
+**Issuing.** `GridKeypair.IssuePass(subjectPublicKey, notBefore, lifetime)`. The lifetime must be at least one second and at most 24
+hours, and the subject key must be 32 bytes; otherwise it refuses (it throws, nothing is issued). `not_before` is cut to whole seconds and
+`not_after` is `not_before` plus the whole seconds of the lifetime.
+
+**On a call.** `tg_key` is the subject (region) key and the call is signed with the region's private key. `tg_pass` is added to the signed
+map as one more string entry, in the same way as `tg_uri`, so a pass swapped on the wire fails the call signature even when the other pass
+is valid. A call without `tg_pass` is encoded byte for byte as before.
+
+**Checking.** With `tg_pass` the call is Verified only when all of these hold; any failure classifies it Open, with a rate-limited
+Information line, and is never a refusal:
+
+1. the call is format 2 (`tg_ver` 2); a pass on a format 1 call is not read;
+2. the pass decodes: right tag and version, two 32-byte keys, two parseable timestamps, a 64-byte signature, no bytes left over;
+3. the issuer's signature on the pass verifies against the issuer key inside the pass;
+4. `not_after` is later than `not_before` and no more than 24 hours after it;
+5. the time of the check is inside `[not_before - 300 s, not_after + 300 s]` (the call timestamp tolerance, `HGSignatureEnvelope.TimestampTolerance`);
+6. `tg_key` equals the pass's subject key;
+7. the call's format 2 signature, including the `tg_pass` entry, verifies with the subject key, and the call timestamp and nonce pass the checks of §5.1.
+
+Then the caller's identity for the registry (fingerprint, tier lookup, first-contact recording) is the **issuer** key, never the subject
+key. A pass from a Blocked issuer gives a Blocked context, which `TrustedGridAuthentication` refuses like any Blocked caller. A pass from an
+issuer that is not in the registry is Verified at tier Open, as an unknown grid is.
+
+**Test vector.** Asserted exactly in `RegionPassTests.FixedVector_PassBytesAndSignature_AreExact`; computed once by an independent script
+(Python `cryptography`, Ed25519), not by this code.
+
+- issuer private key: `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`
+- issuer public key: `03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8`
+- subject private key: `202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f`
+- subject public key: `29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7`
+- not_before `2026-01-02T03:00:00Z`, not_after `2026-01-02T15:00:00Z` (a lifetime of 12 hours)
+
+```
+00000016 4f70656e53696d2d5472757374656448472d50617373           domain tag "OpenSim-TrustedHG-Pass"
+00000001 31                                                     pass version "1"
+00000020 03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8   issuer public key
+00000020 29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7   subject public key
+00000014 323032362d30312d30325430333a30303a30305a               not_before
+00000014 323032362d30312d30325431353a30303a30305a               not_after
+00000040 9998e12d59614c6753f82c8488004a37b9aaef28c25a4d41b5a4d83c4c190fc3
+         55c99aa15470ddc53f27ce2c69f02ee66270d62e22ce61ab4f719c602edaeb00   issuer signature (64 bytes)
+```
+
+The signature is over the first six lines' bytes (everything before the `00000040`).
 
 ### Format 1 (earlier code)
 
