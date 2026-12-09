@@ -15,7 +15,7 @@ namespace OpenSim.Region.ClientStack.LindenCaps.Tests;
 /// <summary>
 /// Mesh model upload: the viewer sends each piece's name as instance_list[n]["mesh_name"]. Every piece, the root
 /// included, takes its mesh_name once it has been cleaned (control characters dropped, trimmed, cut to the 63 UTF-8
-/// bytes a prim name keeps). A piece with no usable mesh_name is named as before: the root after the upload, any
+/// bytes a prim name keeps). A piece with no usable mesh_name is named after the upload: the root with its name, any
 /// other piece after the upload, a "#" and its position in the instance list.
 /// </summary>
 public class MeshUploadNamesTests
@@ -165,6 +165,20 @@ public class MeshUploadNamesTests
     public void PieceName_LoneSurrogate_IsDropped()
     {
         Assert.Equal("LegFront", MeshUploadNames.PieceName("Chair", false, Instance("Leg\uD800Front"), 1));
+    }
+
+    [Fact]
+    public void PieceName_LoneSurrogateAtEitherEnd_IsDropped()
+    {
+        // built here: xUnit would replace a lone surrogate in InlineData with U+FFFD
+        Assert.Equal("Leg", MeshUploadNames.PieceName("Chair", false, Instance("Leg" + '\uD800'), 1));
+        Assert.Equal("Leg", MeshUploadNames.PieceName("Chair", false, Instance('\uDC00' + "Leg"), 1));
+    }
+
+    [Fact]
+    public void PieceName_LeadingControlCharacterBeforeSpace_IsCleaned()
+    {
+        Assert.Equal("Leg", MeshUploadNames.PieceName("Chair", false, Instance("\u0001 Leg"), 1));
     }
 
     [Fact]

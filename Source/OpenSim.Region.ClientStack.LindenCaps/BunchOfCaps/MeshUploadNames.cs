@@ -27,7 +27,7 @@ public static class MeshUploadNames
     /// The name for one piece of an uploaded model. The viewer sends each piece's name as the "mesh_name" of its
     /// entry in the upload's instance_list (the node or object name in the file the resident chose), and every piece,
     /// the root included, takes it once cleaned. A piece with no usable mesh_name (key missing, value null,
-    /// undefined, not a string, or empty after cleaning) is named as before: the root after the upload, any other
+    /// undefined, not a string, or empty after cleaning) is named after the upload: the root with its name, any other
     /// piece after the upload, a "#" and its position in the instance list.
     /// </summary>
     /// <param name="assetName">The name of the upload (already carries "TEST-" for a free test upload).</param>
