@@ -23,13 +23,14 @@ using Caps = OpenSim.Framework.Capabilities.Caps;
 namespace OpenSim.Region.CoreModules.World.LightShare.Tests;
 
 /// <summary>
-/// Resetting an environment through ExtEnvironment (DELETE) needs the same rights as saving it: an estate owner,
-/// estate manager or grid god for the region; the parcel owner, a group member with the environment power on group
-/// land, or a grid god for a parcel.
+/// Saving (PUT, POST) and resetting (DELETE) an environment through ExtEnvironment need the rights for what they
+/// change: an estate owner, estate manager or grid god for the region; the parcel owner, a group member with the
+/// environment power on group land, or a grid god for a parcel.
 /// </summary>
 public class EnvironmentResetRightsTests : OpenSimTestCase
 {
     private const int ParcelId = 7;
+    private const int SavedDayLength = 12345;
 
     private class Unused : DispatchProxy
     {
@@ -83,10 +84,13 @@ public class EnvironmentResetRightsTests : OpenSimTestCase
     private class Request : DispatchProxy
     {
         public Hashtable Query = new();
+        public string Method = "DELETE";
+        public Stream? Body;
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod!.Name switch
         {
-            "get_HttpMethod" => "DELETE",
+            "get_HttpMethod" => Method,
+            "get_InputStream" => Body,
             "get_Query" => Query,
             _ => targetMethod.ReturnType.IsValueType && targetMethod.ReturnType != typeof(void)
                 ? Activator.CreateInstance(targetMethod.ReturnType) : null,
@@ -152,6 +156,18 @@ public class EnvironmentResetRightsTests : OpenSimTestCase
 
         /// <summary>The reset as a viewer sends it: DELETE on the capability, with parcelid for a parcel.</summary>
         public OSDMap Reset(UUID agent, string? parcelId, bool present = true)
+            => Send("DELETE", agent, parcelId, null, present);
+
+        /// <summary>A save: PUT on the capability, with the map body of a current viewer or the older array body.</summary>
+        public OSDMap Save(UUID agent, string? parcelId, string form)
+        {
+            OSD body = form == "map"
+                ? new OSDMap { { "environment", new OSDMap { { "day_length", SavedDayLength } } } }
+                : new OSDArray { new OSDMap(), new OSDArray(), new OSDMap(), new OSDMap() };
+            return Send("PUT", agent, parcelId, new MemoryStream(OSDParser.SerializeLLSDXmlBytes(body)), true);
+        }
+
+        private OSDMap Send(string method, UUID agent, string? parcelId, Stream? body, bool present)
         {
             if (present)
             {
@@ -168,6 +184,8 @@ public class EnvironmentResetRightsTests : OpenSimTestCase
             var handler = ((Listener)(object)server).Handlers[path];
 
             var request = DispatchProxy.Create<IOSHttpRequest, Request>();
+            ((Request)(object)request).Method = method;
+            ((Request)(object)request).Body = body;
             if (parcelId is not null)
                 ((Request)(object)request).Query["parcelid"] = parcelId;
             var response = new TestOSHttpResponse();
@@ -272,6 +290,84 @@ public class EnvironmentResetRightsTests : OpenSimTestCase
 
         Assert.True(r.RegionStored, "the region environment was removed");
         Assert.NotNull(r.Parcel.LandData.Environment);
+        Assert.False(reply["success"].AsBoolean());
+    }
+
+    [Theory]
+    [InlineData("parcel owner", false, "7", "array")]
+    [InlineData("group member", true, "7", "array")]
+    [InlineData("visitor", false, "7", "array")]
+    [InlineData("parcel owner", false, null, "array")]
+    [InlineData("parcel owner", false, "-1", "array")]
+    [InlineData("parcel owner", false, null, "map")]
+    [InlineData("visitor", false, "-1", "map")]
+    public void ARegionSaveWithoutEstateRightsIsRefused(string who, bool groupLand, string? parcelId, string form)
+    {
+        var r = new Rig();
+        if (groupLand)
+            r.DeedToGroup();
+        r.Groups.Member = r.GroupMember;
+        r.Groups.Powers = (ulong)GroupPowers.AllowEnvironment;
+
+        OSDMap reply = r.Save(r.Id(who), parcelId, form);
+
+        Assert.True(r.RegionStored, "the region environment was changed");
+        Assert.Equal(30000, r.Parcel.LandData.Environment.DayLength);
+        Assert.False(reply["success"].AsBoolean());
+    }
+
+    [Theory]
+    [InlineData("estate owner", null, "array")]
+    [InlineData("grid god", "7", "array")]
+    [InlineData("estate owner", null, "map")]
+    [InlineData("estate manager", null, "map")]
+    [InlineData("grid god", "-1", "map")]
+    public void ARegionSaveWithEstateRightsIsDone(string who, string? parcelId, string form)
+    {
+        var r = new Rig();
+
+        OSDMap reply = r.Save(r.Id(who), parcelId, form);
+
+        Assert.False(r.RegionStored, "the region environment was not changed");
+        Assert.Equal(30000, r.Parcel.LandData.Environment.DayLength);
+        Assert.True(reply["success"].AsBoolean());
+    }
+
+    [Theory]
+    [InlineData("parcel owner", false)]
+    [InlineData("grid god", false)]
+    [InlineData("group member", true)]
+    public void AParcelSaveChangesOnlyThatParcel(string who, bool groupLand)
+    {
+        var r = new Rig();
+        if (groupLand)
+            r.DeedToGroup();
+        r.Groups.Member = r.GroupMember;
+        r.Groups.Powers = (ulong)GroupPowers.AllowEnvironment;
+
+        OSDMap reply = r.Save(r.Id(who), ParcelId.ToString(), "map");
+
+        Assert.Equal(SavedDayLength, r.Parcel.LandData.Environment.DayLength);
+        Assert.True(r.RegionStored, "the region environment was changed");
+        Assert.True(reply["success"].AsBoolean());
+    }
+
+    [Theory]
+    [InlineData("visitor", false)]
+    [InlineData("estate manager", false)]
+    [InlineData("plain group member", true)]
+    public void AParcelSaveWithoutParcelRightsIsRefused(string who, bool groupLand)
+    {
+        var r = new Rig();
+        if (groupLand)
+            r.DeedToGroup();
+        r.Groups.Member = r.PlainMember;
+        r.Groups.Powers = (ulong)GroupPowers.LandChangeIdentity;
+
+        OSDMap reply = r.Save(r.Id(who), ParcelId.ToString(), "map");
+
+        Assert.Equal(30000, r.Parcel.LandData.Environment.DayLength);
+        Assert.True(r.RegionStored, "the region environment was changed");
         Assert.False(reply["success"].AsBoolean());
     }
 }
