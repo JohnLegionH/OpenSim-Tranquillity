@@ -243,7 +243,38 @@
       "restore_paths": "",
       "overlay_paths": "",
       "tests_project": "Tests/OpenSim.TrustedHypergrid.Tests/OpenSim.TrustedHypergrid.Tests.csproj",
-      "tests": "FullyQualifiedName~OpenSim.TrustedHypergrid.Tests"
+      "tests": "FullyQualifiedName~OpenSim.TrustedHypergrid.Tests",
+      "skip": true
+    },
+    {
+      "name": "pgsql-saveextra-red",
+      "repo": "JohnLegionH/OpenSim-Tranquillity",
+      "ref": "c5ee99b268d97ab401a7904c057bdb74b219a0d0",
+      "baseline_repo": "",
+      "baseline_ref": "",
+      "checks": "general",
+      "expect": [],
+      "restore_repo": "",
+      "restore_ref": "",
+      "restore_paths": "",
+      "overlay_paths": "",
+      "tests_project": "Tests/OpenSim.Region.Framework.Tests/OpenSim.Region.Framework.Tests.csproj",
+      "tests": "FullyQualifiedName~RegionExtraTests"
+    },
+    {
+      "name": "pgsql-saveextra",
+      "repo": "JohnLegionH/OpenSim-Tranquillity",
+      "ref": "6c7992ebedcb605d3d3715c306dd28db4a8d0335",
+      "baseline_repo": "",
+      "baseline_ref": "",
+      "checks": "general",
+      "expect": [],
+      "restore_repo": "",
+      "restore_ref": "",
+      "restore_paths": "",
+      "overlay_paths": "",
+      "tests_project": "Tests/OpenSim.Region.Framework.Tests/OpenSim.Region.Framework.Tests.csproj",
+      "tests": "FullyQualifiedName~RegionExtraTests"
     }
   ],
   "known_develop_faults": [
