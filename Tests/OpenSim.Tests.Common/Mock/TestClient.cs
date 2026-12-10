@@ -869,9 +869,16 @@ public class TestClient : IClientAPI, IClientCore
     {
     }
 
+    /// <summary>Every AttachedSound message sent to this client, in order.</summary>
+    public List<(UUID Sound, UUID Object, float Gain, byte Flags)> AttachedSounds { get; } = new();
+
+    /// <summary>Every SoundTrigger message sent to this client, in order.</summary>
+    public List<(UUID Sound, Vector3 Position, float Gain)> TriggeredSounds { get; } = new();
+
     public virtual void SendPlayAttachedSound(UUID soundID, UUID objectID, UUID ownerID, float gain,
                                               byte flags)
     {
+        AttachedSounds.Add((soundID, objectID, gain, flags));
     }
 
     /// <summary>
@@ -911,6 +918,7 @@ public class TestClient : IClientAPI, IClientCore
 
     public void SendTriggeredSound(UUID soundID, UUID ownerID, UUID objectID, UUID parentID, ulong handle, Vector3 position, float gain)
     {
+        TriggeredSounds.Add((soundID, position, gain));
     }
 
     public void SendAttachedSoundGainChange(UUID objectID, float gain)

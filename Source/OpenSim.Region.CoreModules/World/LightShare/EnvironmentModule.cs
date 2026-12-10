@@ -82,6 +82,13 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     private const string WeatherSaveRefused =
         "The weather is showing and nothing was saved. Clear the weather first, then save your environment.";
 
+    // Preset sounds. Null unless [Weather] enabled = true.
+    private WeatherSoundSettings m_soundSettings;
+    private WeatherSounds m_sounds;
+
+    internal Func<long> SoundClock { get; init; } = () => Environment.TickCount64;
+    internal Random SoundRandom { get; init; } = Random.Shared;
+
     #region INonSharedRegionModule
     public void Initialise(IConfigSource source)
     {
