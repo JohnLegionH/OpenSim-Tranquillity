@@ -23,7 +23,8 @@ namespace OpenSim.Region.Framework.RegionStore.Tests;
 /// <summary>
 /// A save in the MySQL region store is several statements: a replace per prim and per shape, or a delete followed by
 /// inserts. Each statement committed by itself, so one that failed left an object half written, a prim without its
-/// items or a region without its terrain. Each save call now runs in one transaction.
+/// items or a region without its terrain. Each save call now runs in one transaction,
+/// and a failure is logged and not thrown to the caller.
 ///
 /// A statement is made to fail with a test-only trigger, created after the first store.
 ///
@@ -78,7 +79,7 @@ public class MySQLStoreTransactionTests : IDisposable
         foreach (SceneObjectPart part in sog.Parts)
             part.Name = "changed " + part.Name;
 
-        Assert.ThrowsAny<MySqlException>(() => store.StoreObject(sog, regionID));
+        Assert.Null(Record.Exception(() => store.StoreObject(sog, regionID)));
 
         SceneObjectGroup loaded = Assert.Single(new MySQLSimulationData(conn).LoadObjects(regionID));
         Assert.Equal(stored, Names(loaded));
@@ -97,8 +98,8 @@ public class MySQLStoreTransactionTests : IDisposable
         store.StorePrimInventory(root.UUID, new List<TaskInventoryItem> { item });
         Refuse(conn, "INSERT", "primitems");
 
-        Assert.ThrowsAny<MySqlException>(() =>
-            store.StorePrimInventory(root.UUID, new List<TaskInventoryItem> { Item(root, "second") }));
+        Assert.Null(Record.Exception(() =>
+            store.StorePrimInventory(root.UUID, new List<TaskInventoryItem> { Item(root, "second") })));
 
         SceneObjectPart loaded = Assert.Single(new MySQLSimulationData(conn).LoadObjects(regionID)).RootPart;
         Assert.NotNull(loaded.Inventory.GetInventoryItem(item.ItemID));
@@ -132,7 +133,7 @@ public class MySQLStoreTransactionTests : IDisposable
         store.StoreObject(sog, regionID);
         Refuse(conn, "DELETE", "primshapes");
 
-        Assert.ThrowsAny<MySqlException>(() => store.RemoveObject(sog.UUID, regionID));
+        Assert.Null(Record.Exception(() => store.RemoveObject(sog.UUID, regionID)));
 
         SceneObjectGroup loaded = Assert.Single(new MySQLSimulationData(conn).LoadObjects(regionID));
         Assert.Equal(3, loaded.PrimCount);
@@ -147,8 +148,7 @@ public class MySQLStoreTransactionTests : IDisposable
         store.StoreTerrain(Terrain(21f), regionID);
         Refuse(conn, "INSERT", "terrain");
 
-        // The terrain stores log a failure and do not throw.
-        store.StoreTerrain(Terrain(42f), regionID);
+        Assert.Null(Record.Exception(() => store.StoreTerrain(Terrain(42f), regionID)));
 
         TerrainData loaded = store.LoadTerrain(regionID, 256, 256, 256);
         Assert.True(loaded != null, "the region has no terrain row after a failed store");
@@ -164,7 +164,7 @@ public class MySQLStoreTransactionTests : IDisposable
         store.StoreBakedTerrain(Terrain(21f), regionID);
         Refuse(conn, "INSERT", "bakedterrain");
 
-        store.StoreBakedTerrain(Terrain(42f), regionID);
+        Assert.Null(Record.Exception(() => store.StoreBakedTerrain(Terrain(42f), regionID)));
 
         TerrainData loaded = store.LoadBakedTerrain(regionID, 256, 256, 256);
         Assert.True(loaded != null, "the region has no baked terrain row after a failed store");
@@ -186,7 +186,7 @@ public class MySQLStoreTransactionTests : IDisposable
         Refuse(conn, "INSERT", "landaccesslist");
         land.LandData.Name = "second";
 
-        Assert.ThrowsAny<MySqlException>(() => store.StoreLandObject(land));
+        Assert.Null(Record.Exception(() => store.StoreLandObject(land)));
 
         LandData loaded = Assert.Single(new MySQLSimulationData(conn).LoadLandObjects(regionID));
         Assert.Equal("first", loaded.Name);

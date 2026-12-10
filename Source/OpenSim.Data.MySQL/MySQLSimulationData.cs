@@ -108,7 +108,8 @@ public class MySQLSimulationData : ISimulationDataStore
         }
         catch (Exception e)
         {
-            m_log.LogError("{0} MySQL error in ExecuteReader: {1}", LogHeader, e);
+            if (c.Transaction is null)
+                m_log.LogError("{0} MySQL error in ExecuteReader: {1}", LogHeader, e);
             throw;
         }
     }
@@ -121,7 +122,8 @@ public class MySQLSimulationData : ISimulationDataStore
         }
         catch (Exception e)
         {
-            m_log.LogError("[REGION DB]: MySQL error in ExecuteNonQuery: " + e.Message);
+            if (c.Transaction is null)
+                m_log.LogError("[REGION DB]: MySQL error in ExecuteNonQuery: " + e.Message);
             throw;
         }
     }
@@ -130,202 +132,218 @@ public class MySQLSimulationData : ISimulationDataStore
 
     public virtual void StoreObject(SceneObjectGroup obj, UUID regionUUID)
     {
-        lock (m_dbLock)
+        try
         {
-            using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+            lock (m_dbLock)
             {
-                dbcon.Open();
-
-                using (MySqlTransaction transaction = dbcon.BeginTransaction())
-                using (MySqlCommand cmd = dbcon.CreateCommand())
+                using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
                 {
-                    cmd.Transaction = transaction;
-                    foreach (SceneObjectPart prim in obj.Parts)
+                    dbcon.Open();
+
+                    using (MySqlTransaction transaction = dbcon.BeginTransaction())
+                    using (MySqlCommand cmd = dbcon.CreateCommand())
                     {
-                        cmd.Parameters.Clear();
+                        cmd.Transaction = transaction;
+                        foreach (SceneObjectPart prim in obj.Parts)
+                        {
+                            cmd.Parameters.Clear();
 
-                        cmd.CommandText = "replace into prims (" +
-                                "UUID, CreationDate, " +
-                                "Name, Text, Description, " +
-                                "SitName, TouchName, ObjectFlags, " +
-                                "OwnerMask, NextOwnerMask, GroupMask, " +
-                                "EveryoneMask, BaseMask, " +
-                                "PositionX, PositionY, PositionZ, " +
-                                "GroupPositionX, GroupPositionY, GroupPositionZ, " +
-                                "VelocityX, VelocityY, VelocityZ, " +
-                                "AngularVelocityX, AngularVelocityY, AngularVelocityZ, " +
-                                "AccelerationX, AccelerationY, AccelerationZ, " +
-                                "standtargetx, standtargety, standtargetz, " +
-                                "RotationX, RotationY, RotationZ, RotationW, " +
-                                "SitTargetOffsetX, SitTargetOffsetY, SitTargetOffsetZ, " +
-                                "SitTargetOrientW, SitTargetOrientX, " +
-                                "SitTargetOrientY, SitTargetOrientZ, " +
-                                "RegionUUID, CreatorID, " +
-                                "OwnerID, GroupID, " +
-                                "LastOwnerID, RezzerID, SceneGroupID, " +
-                                "PayPrice, PayButton1, " +
-                                "PayButton2, PayButton3, " +
-                                "PayButton4, LoopedSound, " +
-                                "LoopedSoundGain, TextureAnimation, " +
-                                "CameraEyeOffsetX, CameraEyeOffsetY, " +
-                                "CameraEyeOffsetZ, CameraAtOffsetX, " +
-                                "CameraAtOffsetY, CameraAtOffsetZ, " +
-                                "ForceMouselook, ScriptAccessPin, " +
-                                "AllowedDrop, DieAtEdge, " +
-                                "SalePrice, SaleType, " +
-                                "ColorR, ColorG, ColorB, ColorA, " +
-                                "ParticleSystem, ClickAction, Material, " +
-                                "CollisionSound, CollisionSoundVolume, " +
-                                "PassTouches, " +
-                                "PassCollisions, " +
-                                "LinkNumber, MediaURL, KeyframeMotion, AttachedPosX, " +
-                                "AttachedPosY, AttachedPosZ, " +
-                                "PhysicsShapeType, Density, GravityModifier, " +
-                                "Friction, Restitution, Vehicle, PhysInertia, DynAttrs, " +
-                                "RotationAxisLocks, sopanims, sitactrange, pseudocrc, " +
-                                "linksetdata, AllowUnsit, ScriptedSitOnly, StartStr, SitTargetActive " +
-                                ") values (" + "?UUID, " +
-                                "?CreationDate, ?Name, ?Text, " +
-                                "?Description, ?SitName, ?TouchName, " +
-                                "?ObjectFlags, ?OwnerMask, ?NextOwnerMask, " +
-                                "?GroupMask, ?EveryoneMask, ?BaseMask, " +
-                                "?PositionX, ?PositionY, ?PositionZ, " +
-                                "?GroupPositionX, ?GroupPositionY, ?GroupPositionZ, " +
-                                "?VelocityX, ?VelocityY, ?VelocityZ, "+
-                                "?AngularVelocityX, ?AngularVelocityY, ?AngularVelocityZ, " +
-                                "?AccelerationX, ?AccelerationY, ?AccelerationZ, " +
-                                "?standtargetx, ?standtargety, ?standtargetz, " +
-                                "?RotationX, ?RotationY, ?RotationZ, " +
-                                "?RotationW, ?SitTargetOffsetX, " +
-                                "?SitTargetOffsetY, ?SitTargetOffsetZ, " +
-                                "?SitTargetOrientW, ?SitTargetOrientX, " +
-                                "?SitTargetOrientY, ?SitTargetOrientZ, " +
-                                "?RegionUUID, ?CreatorID, ?OwnerID, " +
-                                "?GroupID, ?LastOwnerID, ?RezzerID, ?SceneGroupID, " +
-                                "?PayPrice, ?PayButton1, ?PayButton2, " +
-                                "?PayButton3, ?PayButton4, ?LoopedSound, " +
-                                "?LoopedSoundGain, ?TextureAnimation, " +
-                                "?CameraEyeOffsetX, ?CameraEyeOffsetY, " +
-                                "?CameraEyeOffsetZ, ?CameraAtOffsetX, " +
-                                "?CameraAtOffsetY, ?CameraAtOffsetZ, " +
-                                "?ForceMouselook, ?ScriptAccessPin, " +
-                                "?AllowedDrop, ?DieAtEdge, ?SalePrice, " +
-                                "?SaleType, ?ColorR, ?ColorG, " +
-                                "?ColorB, ?ColorA, ?ParticleSystem, " +
-                                "?ClickAction, ?Material, ?CollisionSound, " +
-                                "?CollisionSoundVolume, ?PassTouches, ?PassCollisions, " +
-                                "?LinkNumber, ?MediaURL, ?KeyframeMotion, ?AttachedPosX, " +
-                                "?AttachedPosY, ?AttachedPosZ, " +
-                                "?PhysicsShapeType, ?Density, ?GravityModifier, " +
-                                "?Friction, ?Restitution, ?Vehicle, ?PhysInertia, ?DynAttrs," +
-                                "?RotationAxisLocks, ?sopanims, ?sitactrange, ?pseudocrc, " +
-                                "?linksetdata, ?AllowUnsit, ?ScriptedSitOnly, ?StartStr, ?SitTargetActive)";
+                            cmd.CommandText = "replace into prims (" +
+                                    "UUID, CreationDate, " +
+                                    "Name, Text, Description, " +
+                                    "SitName, TouchName, ObjectFlags, " +
+                                    "OwnerMask, NextOwnerMask, GroupMask, " +
+                                    "EveryoneMask, BaseMask, " +
+                                    "PositionX, PositionY, PositionZ, " +
+                                    "GroupPositionX, GroupPositionY, GroupPositionZ, " +
+                                    "VelocityX, VelocityY, VelocityZ, " +
+                                    "AngularVelocityX, AngularVelocityY, AngularVelocityZ, " +
+                                    "AccelerationX, AccelerationY, AccelerationZ, " +
+                                    "standtargetx, standtargety, standtargetz, " +
+                                    "RotationX, RotationY, RotationZ, RotationW, " +
+                                    "SitTargetOffsetX, SitTargetOffsetY, SitTargetOffsetZ, " +
+                                    "SitTargetOrientW, SitTargetOrientX, " +
+                                    "SitTargetOrientY, SitTargetOrientZ, " +
+                                    "RegionUUID, CreatorID, " +
+                                    "OwnerID, GroupID, " +
+                                    "LastOwnerID, RezzerID, SceneGroupID, " +
+                                    "PayPrice, PayButton1, " +
+                                    "PayButton2, PayButton3, " +
+                                    "PayButton4, LoopedSound, " +
+                                    "LoopedSoundGain, TextureAnimation, " +
+                                    "CameraEyeOffsetX, CameraEyeOffsetY, " +
+                                    "CameraEyeOffsetZ, CameraAtOffsetX, " +
+                                    "CameraAtOffsetY, CameraAtOffsetZ, " +
+                                    "ForceMouselook, ScriptAccessPin, " +
+                                    "AllowedDrop, DieAtEdge, " +
+                                    "SalePrice, SaleType, " +
+                                    "ColorR, ColorG, ColorB, ColorA, " +
+                                    "ParticleSystem, ClickAction, Material, " +
+                                    "CollisionSound, CollisionSoundVolume, " +
+                                    "PassTouches, " +
+                                    "PassCollisions, " +
+                                    "LinkNumber, MediaURL, KeyframeMotion, AttachedPosX, " +
+                                    "AttachedPosY, AttachedPosZ, " +
+                                    "PhysicsShapeType, Density, GravityModifier, " +
+                                    "Friction, Restitution, Vehicle, PhysInertia, DynAttrs, " +
+                                    "RotationAxisLocks, sopanims, sitactrange, pseudocrc, " +
+                                    "linksetdata, AllowUnsit, ScriptedSitOnly, StartStr, SitTargetActive " +
+                                    ") values (" + "?UUID, " +
+                                    "?CreationDate, ?Name, ?Text, " +
+                                    "?Description, ?SitName, ?TouchName, " +
+                                    "?ObjectFlags, ?OwnerMask, ?NextOwnerMask, " +
+                                    "?GroupMask, ?EveryoneMask, ?BaseMask, " +
+                                    "?PositionX, ?PositionY, ?PositionZ, " +
+                                    "?GroupPositionX, ?GroupPositionY, ?GroupPositionZ, " +
+                                    "?VelocityX, ?VelocityY, ?VelocityZ, "+
+                                    "?AngularVelocityX, ?AngularVelocityY, ?AngularVelocityZ, " +
+                                    "?AccelerationX, ?AccelerationY, ?AccelerationZ, " +
+                                    "?standtargetx, ?standtargety, ?standtargetz, " +
+                                    "?RotationX, ?RotationY, ?RotationZ, " +
+                                    "?RotationW, ?SitTargetOffsetX, " +
+                                    "?SitTargetOffsetY, ?SitTargetOffsetZ, " +
+                                    "?SitTargetOrientW, ?SitTargetOrientX, " +
+                                    "?SitTargetOrientY, ?SitTargetOrientZ, " +
+                                    "?RegionUUID, ?CreatorID, ?OwnerID, " +
+                                    "?GroupID, ?LastOwnerID, ?RezzerID, ?SceneGroupID, " +
+                                    "?PayPrice, ?PayButton1, ?PayButton2, " +
+                                    "?PayButton3, ?PayButton4, ?LoopedSound, " +
+                                    "?LoopedSoundGain, ?TextureAnimation, " +
+                                    "?CameraEyeOffsetX, ?CameraEyeOffsetY, " +
+                                    "?CameraEyeOffsetZ, ?CameraAtOffsetX, " +
+                                    "?CameraAtOffsetY, ?CameraAtOffsetZ, " +
+                                    "?ForceMouselook, ?ScriptAccessPin, " +
+                                    "?AllowedDrop, ?DieAtEdge, ?SalePrice, " +
+                                    "?SaleType, ?ColorR, ?ColorG, " +
+                                    "?ColorB, ?ColorA, ?ParticleSystem, " +
+                                    "?ClickAction, ?Material, ?CollisionSound, " +
+                                    "?CollisionSoundVolume, ?PassTouches, ?PassCollisions, " +
+                                    "?LinkNumber, ?MediaURL, ?KeyframeMotion, ?AttachedPosX, " +
+                                    "?AttachedPosY, ?AttachedPosZ, " +
+                                    "?PhysicsShapeType, ?Density, ?GravityModifier, " +
+                                    "?Friction, ?Restitution, ?Vehicle, ?PhysInertia, ?DynAttrs," +
+                                    "?RotationAxisLocks, ?sopanims, ?sitactrange, ?pseudocrc, " +
+                                    "?linksetdata, ?AllowUnsit, ?ScriptedSitOnly, ?StartStr, ?SitTargetActive)";
 
-                        FillPrimCommand(cmd, prim, obj.UUID, regionUUID);
+                            FillPrimCommand(cmd, prim, obj.UUID, regionUUID);
 
-                        ExecuteNonQuery(cmd);
+                            ExecuteNonQuery(cmd);
 
-                        cmd.Parameters.Clear();
+                            cmd.Parameters.Clear();
 
-                        cmd.CommandText = "replace into primshapes (" +
-                                "UUID, Shape, ScaleX, ScaleY, " +
-                                "ScaleZ, PCode, PathBegin, PathEnd, " +
-                                "PathScaleX, PathScaleY, PathShearX, " +
-                                "PathShearY, PathSkew, PathCurve, " +
-                                "PathRadiusOffset, PathRevolutions, " +
-                                "PathTaperX, PathTaperY, PathTwist, " +
-                                "PathTwistBegin, ProfileBegin, ProfileEnd, " +
-                                "ProfileCurve, ProfileHollow, Texture, " +
-                                "ExtraParams, State, LastAttachPoint, Media, MatOvrd) " +
-                                "values (?UUID, " +
-                                "?Shape, ?ScaleX, ?ScaleY, ?ScaleZ, " +
-                                "?PCode, ?PathBegin, ?PathEnd, " +
-                                "?PathScaleX, ?PathScaleY, " +
-                                "?PathShearX, ?PathShearY, " +
-                                "?PathSkew, ?PathCurve, ?PathRadiusOffset, " +
-                                "?PathRevolutions, ?PathTaperX, " +
-                                "?PathTaperY, ?PathTwist, " +
-                                "?PathTwistBegin, ?ProfileBegin, " +
-                                "?ProfileEnd, ?ProfileCurve, " +
-                                "?ProfileHollow, ?Texture, ?ExtraParams, " +
-                                "?State, ?LastAttachPoint, ?Media, ?MatOvrd)";
+                            cmd.CommandText = "replace into primshapes (" +
+                                    "UUID, Shape, ScaleX, ScaleY, " +
+                                    "ScaleZ, PCode, PathBegin, PathEnd, " +
+                                    "PathScaleX, PathScaleY, PathShearX, " +
+                                    "PathShearY, PathSkew, PathCurve, " +
+                                    "PathRadiusOffset, PathRevolutions, " +
+                                    "PathTaperX, PathTaperY, PathTwist, " +
+                                    "PathTwistBegin, ProfileBegin, ProfileEnd, " +
+                                    "ProfileCurve, ProfileHollow, Texture, " +
+                                    "ExtraParams, State, LastAttachPoint, Media, MatOvrd) " +
+                                    "values (?UUID, " +
+                                    "?Shape, ?ScaleX, ?ScaleY, ?ScaleZ, " +
+                                    "?PCode, ?PathBegin, ?PathEnd, " +
+                                    "?PathScaleX, ?PathScaleY, " +
+                                    "?PathShearX, ?PathShearY, " +
+                                    "?PathSkew, ?PathCurve, ?PathRadiusOffset, " +
+                                    "?PathRevolutions, ?PathTaperX, " +
+                                    "?PathTaperY, ?PathTwist, " +
+                                    "?PathTwistBegin, ?ProfileBegin, " +
+                                    "?ProfileEnd, ?ProfileCurve, " +
+                                    "?ProfileHollow, ?Texture, ?ExtraParams, " +
+                                    "?State, ?LastAttachPoint, ?Media, ?MatOvrd)";
 
-                        FillShapeCommand(cmd, prim);
+                            FillShapeCommand(cmd, prim);
 
-                        ExecuteNonQuery(cmd);
+                            ExecuteNonQuery(cmd);
+                        }
+                        transaction.Commit();
                     }
-                    transaction.Commit();
+                    dbcon.Close();
                 }
-                dbcon.Close();
             }
+        }
+        catch (Exception e)
+        {
+            // The transaction is disposed, so rolled back, before this runs
+            m_log.LogError(e, "{0} StoreObject failed for object {1} in region {2}; what was stored is kept", LogHeader, obj.UUID, regionUUID);
         }
     }
 
     public virtual void RemoveObject(UUID obj, UUID regionUUID)
     {
+        try
+        {
 //            m_log.LogDebug("[REGION DB]: Deleting scene object {0} from {1} in database", obj, regionUUID);
 
-        List<string> uuids = new List<string>();
-        lock (m_dbLock)
-        {
-            using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+            List<string> uuids = new List<string>();
+            lock (m_dbLock)
             {
-                dbcon.Open();
-
-                using (MySqlTransaction transaction = dbcon.BeginTransaction())
-                using (MySqlCommand cmd = dbcon.CreateCommand())
+                using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
                 {
-                    cmd.Transaction = transaction;
-                    cmd.CommandText = "select UUID from prims where SceneGroupID= ?UUID";
-                    cmd.Parameters.AddWithValue("UUID", obj.ToString());
+                    dbcon.Open();
 
-                    using (IDataReader reader = ExecuteReader(cmd))
+                    using (MySqlTransaction transaction = dbcon.BeginTransaction())
+                    using (MySqlCommand cmd = dbcon.CreateCommand())
                     {
-                        while (reader.Read())
-                            uuids.Add(reader["UUID"].ToString());
-                    }
+                        cmd.Transaction = transaction;
+                        cmd.CommandText = "select UUID from prims where SceneGroupID= ?UUID";
+                        cmd.Parameters.AddWithValue("UUID", obj.ToString());
 
-                    if(uuids.Count == 0)
-                    {
-                        dbcon.Close();
-                        return;
-                    }
-
-                    // delete the main prims
-                    cmd.CommandText = "delete from prims where SceneGroupID= ?UUID";
-                    ExecuteNonQuery(cmd);
-
-                    cmd.Parameters.Clear();
-
-                    string sqlparams;
-                    if (uuids.Count > 1)
-                    {
-                        StringBuilder sb = new StringBuilder(uuids.Count * 39 + 5);
-                        sb.Append("IN (");
-                        for(int i = 0; i < uuids.Count - 1; ++i )
+                        using (IDataReader reader = ExecuteReader(cmd))
                         {
-                            sb.Append('\'');
-                            sb.Append(uuids[i]);
-                            sb.Append("',");
+                            while (reader.Read())
+                                uuids.Add(reader["UUID"].ToString());
                         }
-                        sb.Append('\'');
-                        sb.Append(uuids[uuids.Count - 1]);
-                        sb.Append("')");
-                        sqlparams = sb.ToString();
+
+                        if(uuids.Count == 0)
+                        {
+                            dbcon.Close();
+                            return;
+                        }
+
+                        // delete the main prims
+                        cmd.CommandText = "delete from prims where SceneGroupID= ?UUID";
+                        ExecuteNonQuery(cmd);
+
+                        cmd.Parameters.Clear();
+
+                        string sqlparams;
+                        if (uuids.Count > 1)
+                        {
+                            StringBuilder sb = new StringBuilder(uuids.Count * 39 + 5);
+                            sb.Append("IN (");
+                            for(int i = 0; i < uuids.Count - 1; ++i )
+                            {
+                                sb.Append('\'');
+                                sb.Append(uuids[i]);
+                                sb.Append("',");
+                            }
+                            sb.Append('\'');
+                            sb.Append(uuids[uuids.Count - 1]);
+                            sb.Append("')");
+                            sqlparams = sb.ToString();
+                        }
+                        else
+                            sqlparams = $"='{uuids[0]}'";
+
+                        cmd.CommandText = "delete from primshapes where UUID " + sqlparams;
+                        ExecuteNonQuery(cmd);
+
+                        cmd.CommandText = "delete from primitems where primID " + sqlparams;
+                        ExecuteNonQuery(cmd);
+
+                        transaction.Commit();
+                        dbcon.Close();
                     }
-                    else
-                        sqlparams = $"='{uuids[0]}'";
-
-                    cmd.CommandText = "delete from primshapes where UUID " + sqlparams;
-                    ExecuteNonQuery(cmd);
-
-                    cmd.CommandText = "delete from primitems where primID " + sqlparams;
-                    ExecuteNonQuery(cmd);
-
-                    transaction.Commit();
-                    dbcon.Close();
                 }
             }
+        }
+        catch (Exception e)
+        {
+            // The transaction is disposed, so rolled back, before this runs
+            m_log.LogError(e, "{0} RemoveObject failed for object {1} in region {2}; the stored object is kept", LogHeader, obj, regionUUID);
         }
     }
 
@@ -617,7 +635,7 @@ public class MySQLSimulationData : ISimulationDataStore
             }
             catch (Exception e)
             {
-                m_log.LogError(e, "{0} Storing the terrain of region {1} failed; the stored one is kept", LogHeader, regionID);
+                m_log.LogError(e, "{0} StoreTerrain failed for region {1}; the stored terrain is kept", LogHeader, regionID);
             }
         });
     }
@@ -664,7 +682,7 @@ public class MySQLSimulationData : ISimulationDataStore
             }
             catch (Exception e)
             {
-                m_log.LogError(e, "{0} Storing the baked terrain of region {1} failed; the stored one is kept", LogHeader, regionID);
+                m_log.LogError(e, "{0} StoreBakedTerrain failed for region {1}; the stored terrain is kept", LogHeader, regionID);
             }
         });
     }
@@ -783,64 +801,72 @@ public class MySQLSimulationData : ISimulationDataStore
 
     public virtual void StoreLandObject(ILandObject parcel)
     {
-        lock (m_dbLock)
+        try
         {
-            using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+            lock (m_dbLock)
             {
-                dbcon.Open();
-
-                using (MySqlTransaction transaction = dbcon.BeginTransaction())
-                using (MySqlCommand cmd = dbcon.CreateCommand())
+                using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
                 {
-                    cmd.Transaction = transaction;
-                    cmd.CommandText = "replace into land (UUID, RegionUUID, " +
-                        "LocalLandID, Bitmap, Name, Description, " +
-                        "OwnerUUID, IsGroupOwned, Area, AuctionID, " +
-                        "Category, ClaimDate, ClaimPrice, GroupUUID, " +
-                        "SalePrice, LandStatus, LandFlags, LandingType, " +
-                        "MediaAutoScale, MediaTextureUUID, MediaURL, " +
-                        "MusicURL, PassHours, PassPrice, SnapshotUUID, " +
-                        "UserLocationX, UserLocationY, UserLocationZ, " +
-                        "UserLookAtX, UserLookAtY, UserLookAtZ, " +
-                        "AuthbuyerID, OtherCleanTime, Dwell, MediaType, MediaDescription, " +
-                        "MediaSize, MediaLoop, ObscureMusic, ObscureMedia, " +
-                        "SeeAVs, AnyAVSounds, GroupAVSounds, environment) values (" +
-                        "?UUID, ?RegionUUID, " +
-                        "?LocalLandID, ?Bitmap, ?Name, ?Description, " +
-                        "?OwnerUUID, ?IsGroupOwned, ?Area, ?AuctionID, " +
-                        "?Category, ?ClaimDate, ?ClaimPrice, ?GroupUUID, " +
-                        "?SalePrice, ?LandStatus, ?LandFlags, ?LandingType, " +
-                        "?MediaAutoScale, ?MediaTextureUUID, ?MediaURL, " +
-                        "?MusicURL, ?PassHours, ?PassPrice, ?SnapshotUUID, " +
-                        "?UserLocationX, ?UserLocationY, ?UserLocationZ, " +
-                        "?UserLookAtX, ?UserLookAtY, ?UserLookAtZ, " +
-                        "?AuthbuyerID, ?OtherCleanTime, ?Dwell, ?MediaType, ?MediaDescription, "+
-                        "CONCAT(?MediaWidth, ',', ?MediaHeight), ?MediaLoop, ?ObscureMusic, ?ObscureMedia, " +
-                        "?SeeAVs, ?AnyAVSounds, ?GroupAVSounds, ?environment)";
+                    dbcon.Open();
 
-                    FillLandCommand(cmd, parcel.LandData, parcel.RegionUUID);
-
-                    ExecuteNonQuery(cmd);
-
-                    cmd.CommandText = "delete from landaccesslist where LandUUID = ?UUID";
-
-                    ExecuteNonQuery(cmd);
-
-                    cmd.Parameters.Clear();
-                    cmd.CommandText = "insert into landaccesslist (LandUUID, " +
-                            "AccessUUID, Flags, Expires) values (?LandUUID, ?AccessUUID, " +
-                            "?Flags, ?Expires)";
-
-                    foreach (LandAccessEntry entry in parcel.LandData.ParcelAccessList)
+                    using (MySqlTransaction transaction = dbcon.BeginTransaction())
+                    using (MySqlCommand cmd = dbcon.CreateCommand())
                     {
-                        FillLandAccessCommand(cmd, entry, parcel.LandData.GlobalID);
+                        cmd.Transaction = transaction;
+                        cmd.CommandText = "replace into land (UUID, RegionUUID, " +
+                            "LocalLandID, Bitmap, Name, Description, " +
+                            "OwnerUUID, IsGroupOwned, Area, AuctionID, " +
+                            "Category, ClaimDate, ClaimPrice, GroupUUID, " +
+                            "SalePrice, LandStatus, LandFlags, LandingType, " +
+                            "MediaAutoScale, MediaTextureUUID, MediaURL, " +
+                            "MusicURL, PassHours, PassPrice, SnapshotUUID, " +
+                            "UserLocationX, UserLocationY, UserLocationZ, " +
+                            "UserLookAtX, UserLookAtY, UserLookAtZ, " +
+                            "AuthbuyerID, OtherCleanTime, Dwell, MediaType, MediaDescription, " +
+                            "MediaSize, MediaLoop, ObscureMusic, ObscureMedia, " +
+                            "SeeAVs, AnyAVSounds, GroupAVSounds, environment) values (" +
+                            "?UUID, ?RegionUUID, " +
+                            "?LocalLandID, ?Bitmap, ?Name, ?Description, " +
+                            "?OwnerUUID, ?IsGroupOwned, ?Area, ?AuctionID, " +
+                            "?Category, ?ClaimDate, ?ClaimPrice, ?GroupUUID, " +
+                            "?SalePrice, ?LandStatus, ?LandFlags, ?LandingType, " +
+                            "?MediaAutoScale, ?MediaTextureUUID, ?MediaURL, " +
+                            "?MusicURL, ?PassHours, ?PassPrice, ?SnapshotUUID, " +
+                            "?UserLocationX, ?UserLocationY, ?UserLocationZ, " +
+                            "?UserLookAtX, ?UserLookAtY, ?UserLookAtZ, " +
+                            "?AuthbuyerID, ?OtherCleanTime, ?Dwell, ?MediaType, ?MediaDescription, "+
+                            "CONCAT(?MediaWidth, ',', ?MediaHeight), ?MediaLoop, ?ObscureMusic, ?ObscureMedia, " +
+                            "?SeeAVs, ?AnyAVSounds, ?GroupAVSounds, ?environment)";
+
+                        FillLandCommand(cmd, parcel.LandData, parcel.RegionUUID);
+
                         ExecuteNonQuery(cmd);
+
+                        cmd.CommandText = "delete from landaccesslist where LandUUID = ?UUID";
+
+                        ExecuteNonQuery(cmd);
+
                         cmd.Parameters.Clear();
+                        cmd.CommandText = "insert into landaccesslist (LandUUID, " +
+                                "AccessUUID, Flags, Expires) values (?LandUUID, ?AccessUUID, " +
+                                "?Flags, ?Expires)";
+
+                        foreach (LandAccessEntry entry in parcel.LandData.ParcelAccessList)
+                        {
+                            FillLandAccessCommand(cmd, entry, parcel.LandData.GlobalID);
+                            ExecuteNonQuery(cmd);
+                            cmd.Parameters.Clear();
+                        }
+                        transaction.Commit();
                     }
-                    transaction.Commit();
+                    dbcon.Close();
                 }
-                dbcon.Close();
             }
+        }
+        catch (Exception e)
+        {
+            // The transaction is disposed, so rolled back, before this runs
+            m_log.LogError(e, "{0} StoreLandObject failed for parcel {1} in region {2}; what was stored is kept", LogHeader, parcel.LandData.GlobalID, parcel.RegionUUID);
         }
     }
 
@@ -2073,57 +2099,65 @@ public class MySQLSimulationData : ISimulationDataStore
 
     public virtual void StorePrimInventory(UUID primID, ICollection<TaskInventoryItem> items)
     {
-        lock (m_dbLock)
+        try
         {
-            using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
+            lock (m_dbLock)
             {
-                dbcon.Open();
-
-                using (MySqlTransaction transaction = dbcon.BeginTransaction())
-                using (MySqlCommand cmd = dbcon.CreateCommand())
+                using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
                 {
-                    cmd.Transaction = transaction;
-                    cmd.CommandText = "delete from primitems where primID = ?PrimID";
-                    cmd.Parameters.AddWithValue("primID", primID.ToString());
+                    dbcon.Open();
 
-                    ExecuteNonQuery(cmd);
-
-                    if (items.Count == 0)
+                    using (MySqlTransaction transaction = dbcon.BeginTransaction())
+                    using (MySqlCommand cmd = dbcon.CreateCommand())
                     {
-                        transaction.Commit();
-                        dbcon.Close();
-                        return;
-                    }
-
-                    cmd.Parameters.Clear();
-                    cmd.CommandText = "insert into primitems (" +
-                            "invType, assetType, name, " +
-                            "description, creationDate, nextPermissions, " +
-                            "currentPermissions, basePermissions, " +
-                            "everyonePermissions, groupPermissions, " +
-                            "flags, itemID, primID, assetID, " +
-                            "parentFolderID, creatorID, ownerID, " +
-                            "groupID, lastOwnerID, experienceID, thumbnailID) values (?invType, " +
-                            "?assetType, ?name, ?description, " +
-                            "?creationDate, ?nextPermissions, " +
-                            "?currentPermissions, ?basePermissions, " +
-                            "?everyonePermissions, ?groupPermissions, " +
-                            "?flags, ?itemID, ?primID, ?assetID, " +
-                            "?parentFolderID, ?creatorID, ?ownerID, " +
-                            "?groupID, ?lastOwnerID, ?experienceID, ?thumbnailID)";
-
-                    foreach (TaskInventoryItem item in items)
-                    {
-                        cmd.Parameters.Clear();
-
-                        FillItemCommand(cmd, item);
+                        cmd.Transaction = transaction;
+                        cmd.CommandText = "delete from primitems where primID = ?PrimID";
+                        cmd.Parameters.AddWithValue("primID", primID.ToString());
 
                         ExecuteNonQuery(cmd);
+
+                        if (items.Count == 0)
+                        {
+                            transaction.Commit();
+                            dbcon.Close();
+                            return;
+                        }
+
+                        cmd.Parameters.Clear();
+                        cmd.CommandText = "insert into primitems (" +
+                                "invType, assetType, name, " +
+                                "description, creationDate, nextPermissions, " +
+                                "currentPermissions, basePermissions, " +
+                                "everyonePermissions, groupPermissions, " +
+                                "flags, itemID, primID, assetID, " +
+                                "parentFolderID, creatorID, ownerID, " +
+                                "groupID, lastOwnerID, experienceID, thumbnailID) values (?invType, " +
+                                "?assetType, ?name, ?description, " +
+                                "?creationDate, ?nextPermissions, " +
+                                "?currentPermissions, ?basePermissions, " +
+                                "?everyonePermissions, ?groupPermissions, " +
+                                "?flags, ?itemID, ?primID, ?assetID, " +
+                                "?parentFolderID, ?creatorID, ?ownerID, " +
+                                "?groupID, ?lastOwnerID, ?experienceID, ?thumbnailID)";
+
+                        foreach (TaskInventoryItem item in items)
+                        {
+                            cmd.Parameters.Clear();
+
+                            FillItemCommand(cmd, item);
+
+                            ExecuteNonQuery(cmd);
+                        }
+                        transaction.Commit();
                     }
-                    transaction.Commit();
+                    dbcon.Close();
                 }
-                dbcon.Close();
             }
+        }
+        catch (Exception e)
+        {
+            // The transaction is disposed, so rolled back, before this runs
+            m_log.LogError(e, "{0} StorePrimInventory failed for prim {1}; the stored items are kept", LogHeader, primID);
         }
     }
 
