@@ -291,7 +291,8 @@
       "restore_repo": "OpenSim-NGC/OpenSim-Tranquillity",
       "restore_ref": "4966528bdcbc3422646ca1df8b356daae9936589",
       "restore_paths": "Source/OpenSim.Data.MySQL/MySQLSimulationData.cs",
-      "tests": "FullyQualifiedName~MySQLStore"
+      "tests": "FullyQualifiedName~MySQLStore",
+      "skip": true
     },
     {
       "repo": "JohnLegionH/OpenSim-Tranquillity",
@@ -306,7 +307,24 @@
       "restore_repo": "",
       "restore_ref": "",
       "restore_paths": "",
-      "tests": "FullyQualifiedName~MySQL|FullyQualifiedName~RegionStore"
+      "tests": "FullyQualifiedName~MySQL|FullyQualifiedName~RegionStore",
+      "skip": true
+    },
+    {
+      "repo": "JohnLegionH/OpenSim-Tranquillity",
+      "ref": "12fa68aa6e71dc6f3e14740aa306690f5b42cb7b",
+      "baseline_repo": "",
+      "baseline_ref": "",
+      "checks": "general",
+      "expect": [],
+      "overlay_paths": "",
+      "tests_project": "Tests/OpenSim.Region.Framework.Tests/OpenSim.Region.Framework.Tests.csproj",
+      "name": "mysql-tx2-merge",
+      "restore_repo": "",
+      "restore_ref": "",
+      "restore_paths": "",
+      "tests": "FullyQualifiedName~MySQL|FullyQualifiedName~RegionStore",
+      "skip": false
     }
   ],
   "known_develop_faults": [
