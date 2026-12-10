@@ -1,0 +1,25 @@
+Sounds of the weather presets
+=============================
+
+The files below, in Source/OpenSim.Services.InventoryService/AppData/assets/SoundsAssetSet/, were published on
+Freesound under Creative Commons Zero (CC0 1.0 Universal), a public domain dedication:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Each is a 9.9 second cut of the source's preview file: the rain and wind files are made into loops with a
+1 second crossfade, and the thunder files are faded.
+
+WeatherRainLight.ogg
+    "Light Rain" by soundrecorder7
+    https://freesound.org/people/soundrecorder7/sounds/167034/
+WeatherRainHeavy.ogg
+    "Heavy rainstorm in North Carolina" by Froey_
+    https://freesound.org/people/Froey_/sounds/700454/
+WeatherWind.ogg
+    "WIND_loop" by kevinklang
+    https://freesound.org/people/kevinklang/sounds/841982/
+WeatherThunderDistant.ogg
+    "Distant Thunder Clap_Gentle.wav" by mikala_oidua
+    https://freesound.org/people/mikala_oidua/sounds/347562/
+WeatherThunderClose.ogg
+    "Thunder (close up)" by Martineerok
+    https://freesound.org/people/Martineerok/sounds/264826/

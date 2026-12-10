@@ -104,6 +104,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         }
 
         Enabled = true;
+        m_soundSettings = WeatherSoundSettings.Read(source.Configs["Weather"]);
 
         m_log.LogInformation("[{0}]: Module is enabled.", Name);
     }
@@ -219,6 +220,13 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             m_regionEnvVersion = -1;
         }
 
+        if (m_soundSettings is not null)
+        {
+            m_sounds = new WeatherSounds(scene, m_soundSettings, SoundClock, SoundRandom);
+            scene.EventManager.OnFrame += m_sounds.Tick;
+            scene.EventManager.OnMakeChildAgent += m_sounds.Leave;
+        }
+
         RestoreWeatherPreset();
 
         m_framets = 0;
@@ -237,6 +245,11 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             return;
 
         scene.EventManager.OnRegisterCaps -= OnRegisterCaps;
+        if (m_sounds is not null)
+        {
+            scene.EventManager.OnFrame -= m_sounds.Tick;
+            scene.EventManager.OnMakeChildAgent -= m_sounds.Leave;
+        }
     }
     #endregion
 
@@ -249,6 +262,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         // A preset saved earlier is no longer what shows, so it must not come back after a restart.
         SaveWeatherPreset(null);
         ShowWeather(sky);
+        m_sounds?.Set(null); // a sky of the caller's own has no sounds
         ShowChangedSky(transition);
         return true;
     }
@@ -258,6 +272,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         if (!WeatherPresets.TryGet(name, out ViewerEnvironment sky) || !SetWeatherOverlay(setter, sky, transition))
             return false;
 
+        m_sounds?.Set(name);
         SaveWeatherPreset(new OSDMap
         {
             ["version"] = 1,
@@ -275,6 +290,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
         SaveWeatherPreset(null);
         m_weather = null;
+        m_sounds?.Set(null);
         ShowChangedSky(transition);
         return true;
     }
@@ -447,6 +463,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
                 && WeatherPresets.TryGet(map["preset"].AsString(), out ViewerEnvironment sky))
             {
                 ShowWeather(sky);
+                m_sounds?.Set(map["preset"].AsString());
                 return;
             }
             m_log.LogWarning("[Environment {Region}] the saved weather preset is not known and is ignored", m_scene.Name);

@@ -168,4 +168,34 @@
     <Key Name="fileName" Value="OSSndRestart.ogg" />
   </Section>
   
+  <Section Name="Weather rain light">
+    <Key Name="assetID" Value="45feb3f1-a9f6-4e63-ae0f-f82c5baa53e8" />
+    <Key Name="name" Value="Weather rain light" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="fileName" Value="WeatherRainLight.ogg" />
+  </Section>
+  <Section Name="Weather rain heavy">
+    <Key Name="assetID" Value="53f25ff7-2fb0-4a52-98b5-5c860d81e60f" />
+    <Key Name="name" Value="Weather rain heavy" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="fileName" Value="WeatherRainHeavy.ogg" />
+  </Section>
+  <Section Name="Weather wind">
+    <Key Name="assetID" Value="3a9c8b9c-9c0e-434b-8ec2-3b3bf48da744" />
+    <Key Name="name" Value="Weather wind" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="fileName" Value="WeatherWind.ogg" />
+  </Section>
+  <Section Name="Weather thunder distant">
+    <Key Name="assetID" Value="208ee12c-0999-4536-afad-21374c420965" />
+    <Key Name="name" Value="Weather thunder distant" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="fileName" Value="WeatherThunderDistant.ogg" />
+  </Section>
+  <Section Name="Weather thunder close">
+    <Key Name="assetID" Value="3bdcade0-5871-4fa4-a58c-3c30026b3e4c" />
+    <Key Name="name" Value="Weather thunder close" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="fileName" Value="WeatherThunderClose.ogg" />
+  </Section>
 </Nini>

@@ -22,6 +22,7 @@ each text.
 | Component | Terms | Licence file |
 | --- | --- | --- |
 | Aurora-Sim | BSD | `Aurora-Sim.txt` |
+| Weather preset sounds (Freesound) | CC0 1.0 | `WeatherSounds.txt` |
 | BclExtras | Microsoft Public License | `BclExtras.txt` |
 | Bullet physics | zlib | `BulletLicense.txt` |
 | Bullet for XNA (ModifiedBulletX) | zlib | `Bullet for Xna (ModifiedBulletX).txt` |

@@ -24,4 +24,49 @@
   </Section>
 --> 
 
+  <Section Name="Weather rain light">
+    <Key Name="inventoryID" Value="af6c925c-4ae5-4eca-b116-8de675015b1c" />
+    <Key Name="assetID" Value="45feb3f1-a9f6-4e63-ae0f-f82c5baa53e8" />
+    <Key Name="folderID" Value="c1284980-b9be-11dc-95ff-0800200c9a66"/>
+    <Key Name="description" Value="Weather rain light" />
+    <Key Name="name" Value="Weather rain light" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="inventoryType" Value="1" />
+  </Section>
+  <Section Name="Weather rain heavy">
+    <Key Name="inventoryID" Value="6abe28cb-8f81-4a8a-b40d-c5b46dc7b951" />
+    <Key Name="assetID" Value="53f25ff7-2fb0-4a52-98b5-5c860d81e60f" />
+    <Key Name="folderID" Value="c1284980-b9be-11dc-95ff-0800200c9a66"/>
+    <Key Name="description" Value="Weather rain heavy" />
+    <Key Name="name" Value="Weather rain heavy" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="inventoryType" Value="1" />
+  </Section>
+  <Section Name="Weather wind">
+    <Key Name="inventoryID" Value="d8279198-8348-46cb-b8ce-bd0d4f3cc8c6" />
+    <Key Name="assetID" Value="3a9c8b9c-9c0e-434b-8ec2-3b3bf48da744" />
+    <Key Name="folderID" Value="c1284980-b9be-11dc-95ff-0800200c9a66"/>
+    <Key Name="description" Value="Weather wind" />
+    <Key Name="name" Value="Weather wind" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="inventoryType" Value="1" />
+  </Section>
+  <Section Name="Weather thunder distant">
+    <Key Name="inventoryID" Value="2a8a690f-380b-4e98-9a28-b4712aea7167" />
+    <Key Name="assetID" Value="208ee12c-0999-4536-afad-21374c420965" />
+    <Key Name="folderID" Value="c1284980-b9be-11dc-95ff-0800200c9a66"/>
+    <Key Name="description" Value="Weather thunder distant" />
+    <Key Name="name" Value="Weather thunder distant" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="inventoryType" Value="1" />
+  </Section>
+  <Section Name="Weather thunder close">
+    <Key Name="inventoryID" Value="b2a98d46-ceb0-488c-bc9f-eb9e9d750d47" />
+    <Key Name="assetID" Value="3bdcade0-5871-4fa4-a58c-3c30026b3e4c" />
+    <Key Name="folderID" Value="c1284980-b9be-11dc-95ff-0800200c9a66"/>
+    <Key Name="description" Value="Weather thunder close" />
+    <Key Name="name" Value="Weather thunder close" />
+    <Key Name="assetType" Value="1" />
+    <Key Name="inventoryType" Value="1" />
+  </Section>
 </Nini>

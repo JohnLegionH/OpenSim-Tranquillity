@@ -1,6 +1,6 @@
 <Nini>
   <Section Name="OpenSim Standard Library">
-    <Key Name = "RootVersion" Value="429"/>
+    <Key Name = "RootVersion" Value="430"/>
   </Section>
   
 <!-- Additional libraries can be added as shown below.  These folders and items can appear underneath
