@@ -16,6 +16,7 @@ using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Region.CoreModules.World.Land;
 using OpenSim.Region.CoreModules.World.Permissions;
 using OpenSim.Region.Framework.Interfaces;
+using OpenSim.Services.Interfaces;
 using OpenSim.Tests.Common;
 using Caps = OpenSim.Framework.Capabilities.Caps;
 
@@ -121,9 +122,9 @@ public class EnvironmentResetRightsTests : OpenSimTestCase
 
             var config = new IniConfigSource();
             config.AddConfig("ClientStack.LindenCaps").Set("Cap_EnvironmentSettings", "localhost");
+            config.AddConfig("Permissions").Set("allow_grid_gods", "true");
             SceneHelpers.SetupSceneModules(Scene, config, new DefaultPermissionsModule(), Module);
 
-            Scene.Permissions.OnIsAdministrator += id => id == God;
             Scene.RegionInfo.EstateSettings.EstateOwner = EstateOwner;
             Scene.RegionInfo.EstateSettings.AddEstateManager(EstateManager);
 
@@ -153,7 +154,12 @@ public class EnvironmentResetRightsTests : OpenSimTestCase
         public OSDMap Reset(UUID agent, string? parcelId, bool present = true)
         {
             if (present)
-                SceneHelpers.AddScenePresence(Scene, agent);
+            {
+                var account = new UserAccount(agent) { FirstName = "Test", LastName = "User", UserLevel = agent == God ? 200 : 0,
+                    ServiceURLs = new Dictionary<string, object>() };
+                Scene.UserAccountService.StoreUserAccount(account);
+                SceneHelpers.AddScenePresence(Scene, account);
+            }
 
             var server = DispatchProxy.Create<IHttpServer, Listener>();
             var caps = new Caps(server, "example.org", 9000, "/CAPS/" + UUID.Random(), agent, "Example Region");
