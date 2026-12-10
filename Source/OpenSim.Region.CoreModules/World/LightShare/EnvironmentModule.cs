@@ -657,8 +657,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             }
             else if (req is OSDArray)
             {
-                // The array (WindLight) form is stored on the region even when the request carries a parcelid,
-                // so it needs the region rights; the parcel check above is not enough.
+                // The array (WindLight) form is a region save, so it needs the region rights.
                 if (parcel != -1 && !m_scene.Permissions.CanIssueEstateCommand(agentID, false))
                 {
                     message = "Insufficient estate permissions, settings has not been saved.";
