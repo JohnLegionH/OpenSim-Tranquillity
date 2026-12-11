@@ -37,11 +37,11 @@ public class WeatherScriptPresetTests : OpenSimTestCase
 
     private class WeatherWind : DispatchProxy
     {
-        public IWeatherState Weather;
+        public IWeatherState Weather = null!;
 
-        protected override object Invoke(MethodInfo targetMethod, object[] args)
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod.Name == "get_Weather")
+            if (targetMethod!.Name == "get_Weather")
                 return Weather;
             Type result = targetMethod.ReturnType;
             return result == typeof(void) || !result.IsValueType ? null : Activator.CreateInstance(result);
@@ -54,10 +54,10 @@ public class WeatherScriptPresetTests : OpenSimTestCase
     private readonly UUID _regionId = UUID.Random();
     private long _now = 1_000_000;
 
-    private TestScene _scene;
-    private EnvironmentModule _env;
-    private IWeatherState _weather;
-    private ScenePresence _presence;
+    private TestScene _scene = null!;
+    private EnvironmentModule _env = null!;
+    private IWeatherState _weather = null!;
+    private ScenePresence _presence = null!;
     private readonly List<string> _changes = new();
 
     // A second call is the same region started again: one SceneHelpers keeps one data store.
