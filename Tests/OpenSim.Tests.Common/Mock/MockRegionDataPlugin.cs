@@ -39,6 +39,9 @@ public class NullDataService : ISimulationDataService
 {
     private NullDataStore m_store;
 
+    /// <summary>When set, a region's extra settings are kept in this store instead of in memory.</summary>
+    public ISimulationDataStore ExtraStore { get; set; }
+
     public NullDataService()
     {
         m_store = new NullDataStore();
@@ -141,17 +144,17 @@ public class NullDataService : ISimulationDataService
 
     public void SaveExtra(UUID regionID, string name, string value)
     {
-        m_store.SaveExtra(regionID, name, value);
+        (ExtraStore ?? m_store).SaveExtra(regionID, name, value);
     }
 
     public void RemoveExtra(UUID regionID, string name)
     {
-        m_store.RemoveExtra(regionID, name);
+        (ExtraStore ?? m_store).RemoveExtra(regionID, name);
     }
 
     public Dictionary<string, string> GetExtra(UUID regionID)
     {
-        return m_store.GetExtra(regionID);
+        return (ExtraStore ?? m_store).GetExtra(regionID);
     }
 }
 
@@ -364,12 +367,11 @@ public class NullDataStore : ISimulationDataStore
 
     private readonly Dictionary<UUID, Dictionary<string, string>> m_extra = new();
 
-    // A save does not replace a value already there, as with the PostgreSQL store's plain insert.
     public void SaveExtra(UUID regionID, string name, string value)
     {
         if (!m_extra.TryGetValue(regionID, out Dictionary<string, string> region))
             m_extra[regionID] = region = new Dictionary<string, string>();
-        region.TryAdd(name, value);
+        region[name] = value;
     }
 
     public void RemoveExtra(UUID regionID, string name)
