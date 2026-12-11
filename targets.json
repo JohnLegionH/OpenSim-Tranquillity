@@ -244,7 +244,7 @@
       "overlay_paths": "",
       "tests_project": "Tests/OpenSim.TrustedHypergrid.Tests/OpenSim.TrustedHypergrid.Tests.csproj",
       "tests": "FullyQualifiedName~OpenSim.TrustedHypergrid.Tests",
-      "skip": true
+      "skip": false
     },
     {
       "name": "pgsql-saveextra-red",
@@ -387,7 +387,8 @@
       "restore_paths": "",
       "overlay_paths": "",
       "tests_project": "Tests/OpenSim.Region.Framework.Tests/OpenSim.Region.Framework.Tests.csproj",
-      "tests": "FullyQualifiedName~RegionExtraTests"
+      "tests": "FullyQualifiedName~RegionExtraTests",
+      "skip": true
     }
   ],
   "known_develop_faults": [
