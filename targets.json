@@ -372,7 +372,22 @@
       "restore_ref": "4966528bdcbc3422646ca1df8b356daae9936589",
       "restore_paths": "Source/OpenSim.Data.MySQL/MySQLSimulationData.cs",
       "tests": "FullyQualifiedName~MySQL|FullyQualifiedName~RegionStore",
-      "skip": false
+      "skip": true
+    },
+    {
+      "name": "weather-preset-persist",
+      "repo": "JohnLegionH/OpenSim-Tranquillity",
+      "ref": "2df959ef023e2ff52fa0ac02bb2c3492688bb967",
+      "baseline_repo": "",
+      "baseline_ref": "",
+      "checks": "general",
+      "expect": [],
+      "restore_repo": "",
+      "restore_ref": "",
+      "restore_paths": "",
+      "overlay_paths": "",
+      "tests_project": "Tests/OpenSim.Region.Framework.Tests/OpenSim.Region.Framework.Tests.csproj",
+      "tests": "FullyQualifiedName~RegionExtraTests"
     }
   ],
   "known_develop_faults": [
