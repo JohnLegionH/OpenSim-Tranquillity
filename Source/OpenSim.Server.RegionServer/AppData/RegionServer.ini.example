@@ -1257,12 +1257,14 @@
     ;# {preset_wind} {enabled:true} {Do weather presets add wind?} {true false} true
     ;; Wind in the weather presets, only with [Wind] wind_plugin = ZephyrWind. While the weather state is a preset's
     ;; name, that preset's wind is added to the region's own, along Zephyr's average wind direction (avg_direction),
-    ;; above the water: overcast 3, rain 6, thunderstorm 14 with gusts and lulls from about 8 to 20, snow 2, desert 2,
-    ;; fog 1 m/s, clear none. The speed is multiplied by the state's intensity, and ramps in over the transition.
-    ;; llWind, iwWind, vehicles that react to wind and the wind array sent to viewers all follow it (viewers get it at
-    ;; the next wind update). Zephyr's own wind, cells fixed by a script and wind volumes are not changed, so taking
-    ;; the preset away gives the region's wind again. With another wind plugin the presets show and sound as usual and
-    ;; the wind stays that plugin's. false: presets add no wind.
+    ;; above the water: overcast 3, rain 6, thunderstorm 14 with gusts and lulls from about 8 to 20, snow 2, desert
+    ;; 2, fog 1 m/s, clear none. The speed is multiplied by the state's intensity: from calm it ramps in over the
+    ;; transition, a change from one preset to another at the same intensity changes it at once, and taking the
+    ;; preset away ends it at once. llWind, iwWind, vehicles that react to wind and the wind array sent to viewers
+    ;; all follow it (viewers get it at the next wind update). It adds to Zephyr's wind and to cells a script has
+    ;; fixed; their stored values and the wind volumes are not changed, so taking the preset away gives the region's
+    ;; wind again. With another wind plugin the presets show and sound as usual and the wind stays that plugin's.
+    ;; false: presets add no wind.
     ; preset_wind = true
 
     ;# {max_volumes_region} {enabled:true} {Most wind volumes in the region?} {} 16
