@@ -659,9 +659,11 @@ public class TestClient : IClientAPI, IClientCore
 
     }
 
+    public List<(string Method, UUID Invoice, List<byte[]> Params)> GenericMessages { get; } = new();
+
     public void SendGenericMessage(string method, UUID invoice, List<byte[]> message)
     {
-
+        GenericMessages.Add((method, invoice, message));
     }
 
     public virtual bool CanSendLayerData()
