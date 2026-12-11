@@ -24,6 +24,9 @@ internal sealed class WeatherSoundSettings
     public UUID DistantThunder { get; private set; } = new("208ee12c-0999-4536-afad-21374c420965");
     public UUID CloseThunder { get; private set; } = new("3bdcade0-5871-4fa4-a58c-3c30026b3e4c");
 
+    /// <summary>Whether a thunderstorm's thunder is preceded by a flash of the sky.</summary>
+    public bool Lightning { get; private set; } = true;
+
     /// <summary>The settings, or null when weather is not enabled: then nothing is played.</summary>
     public static WeatherSoundSettings Read(IConfig weather)
     {
@@ -31,6 +34,7 @@ internal sealed class WeatherSoundSettings
             return null;
 
         var settings = new WeatherSoundSettings();
+        settings.Lightning = !bool.TryParse(weather.GetString("lightning", "true"), out bool lightning) || lightning;
         settings.Rain = Id(weather, "sound_rain", settings.Rain);
         settings.HeavyRain = Id(weather, "sound_heavy_rain", settings.HeavyRain);
         settings.Wind = Id(weather, "sound_wind", settings.Wind);
@@ -59,6 +63,10 @@ internal sealed class WeatherSoundSettings
 /// is a one-shot too. Each frame the avatars present are compared with what each was last sent, which covers
 /// those who arrive after the preset was set.
 /// </para>
+/// <para>
+/// A lightning flash goes before each thunder (see <see cref="WeatherLightning"/>): shortly before a close one,
+/// longer before a distant one. Only those sent the flash are sent its thunder.
+/// </para>
 /// </summary>
 internal sealed class WeatherSounds
 {
@@ -70,6 +78,12 @@ internal sealed class WeatherSounds
     private const int ThunderMinMs = 8000;
     private const int ThunderMaxMs = 30_000;
     private const double CloseThunderShare = 0.2;
+    /// <summary>How long after its flash a strike is heard.</summary>
+    private const long CloseDelayMs = 500;
+    private const long DistantDelayMs = 3000;
+    private const long FlashMs = 200;
+    /// <summary>A flash is cleared a second time, should a resent flash have reached the viewer after the first clear.</summary>
+    private const long SecondClearMs = 2000;
     private const float Gain = 1f;
 
     private sealed class Listener
@@ -78,6 +92,11 @@ internal sealed class WeatherSounds
         public UUID Loop;
         public long ResendAt;
         public long RepeatAt;
+        /// <summary>The number of the last strike this viewer was shown.</summary>
+        public int Struck;
+        /// <summary>When to clear the flash, and when to clear it again; 0 when there is nothing to clear.</summary>
+        public long ClearAt;
+        public long SecondClearAt;
     }
 
     private readonly Scene m_scene;
@@ -93,6 +112,10 @@ internal sealed class WeatherSounds
     private UUID m_repeated;
     private bool m_thunder;
     private long m_thunderAt;
+    private bool m_close;
+    private int m_strike;
+    private bool m_flashed;
+    private int m_uncleared;
     private long m_checkAt;
 
     public WeatherSounds(Scene scene, WeatherSoundSettings settings, Func<long> clockMs, Random random)
@@ -111,6 +134,8 @@ internal sealed class WeatherSounds
         lock (m_lock)
         {
             long now = m_clock();
+            if (m_uncleared > 0)
+                ClearFlashes(now); // every frame: a flash is shorter than the check interval
             if (now < m_checkAt)
                 return;
             m_checkAt = now + CheckMs;
@@ -122,11 +147,22 @@ internal sealed class WeatherSounds
                 return;
 
             UUID thunder = UUID.Zero;
-            if (m_thunder && now >= m_thunderAt)
+            bool flash = false;
+            if (m_thunder && m_settings.Lightning && !m_flashed
+                    && now >= m_thunderAt - (m_close ? CloseDelayMs : DistantDelayMs))
             {
-                m_thunderAt = now + NextThunder();
-                thunder = m_random.NextDouble() < CloseThunderShare ? m_settings.CloseThunder : m_settings.DistantThunder;
+                flash = m_flashed = true;
+                m_strike++;
             }
+            else if (m_thunder && now >= m_thunderAt)
+            {
+                thunder = m_close ? m_settings.CloseThunder : m_settings.DistantThunder;
+            }
+            bool close = m_close;
+            // Only those shown a strike's flash hear it. 0: no flashes, everyone hears.
+            int struck = thunder != UUID.Zero && m_settings.Lightning ? m_strike : 0;
+            if (thunder != UUID.Zero)
+                ScheduleThunder(now);
 
             var present = new HashSet<UUID>();
             m_scene.ForEachRootScenePresence(presence =>
@@ -134,12 +170,22 @@ internal sealed class WeatherSounds
                 if (presence.IsNPC || presence.IsInTransit)
                     return;
                 present.Add(presence.UUID);
-                Play(presence, thunder, now);
+                Listener listener = Play(presence, now);
+                // An avatar with a sky of its own keeps it, and only hears the strike.
+                if (flash && presence.Environment is not null)
+                    listener.Struck = m_strike;
+                else if (flash)
+                    Flash(listener, close, now);
+                if (thunder != UUID.Zero && (struck == 0 || listener.Struck == struck))
+                    Trigger(presence, thunder);
             });
 
             // Those no longer here: logged out, or gone without this region being told they left.
             foreach (UUID gone in m_listeners.Keys.Where(id => !present.Contains(id)).ToList())
-                m_listeners.Remove(gone);
+            {
+                if (m_listeners.Remove(gone, out Listener listener) && listener.ClearAt + listener.SecondClearAt != 0)
+                    m_uncleared--;
+            }
         }
     }
 
@@ -149,7 +195,14 @@ internal sealed class WeatherSounds
         lock (m_lock)
         {
             if (m_listeners.Remove(presence.UUID, out Listener listener))
+            {
                 StopLoop(presence, listener);
+                if (listener.ClearAt + listener.SecondClearAt != 0)
+                {
+                    WeatherLightning.Clear(presence.ControllingClient);
+                    m_uncleared--;
+                }
+            }
         }
     }
 
@@ -163,17 +216,62 @@ internal sealed class WeatherSounds
             "snow" or "overcast" => (m_settings.Wind, UUID.Zero, false),
             _ => (UUID.Zero, UUID.Zero, false),
         };
-        m_thunderAt = now + NextThunder();
+        ScheduleThunder(now);
         foreach (Listener listener in m_listeners.Values)
+        {
             listener.RepeatAt = now;
+            if (listener.ClearAt != 0)
+                listener.ClearAt = now; // a flash does not outlast its storm
+        }
+        if (m_uncleared > 0)
+            ClearFlashes(now);
+    }
+
+    private void ScheduleThunder(long now)
+    {
+        m_thunderAt = now + NextThunder();
+        m_close = m_random.NextDouble() < CloseThunderShare;
+        m_flashed = false;
+    }
+
+    private void Flash(Listener listener, bool close, long now)
+    {
+        if (listener.ClearAt + listener.SecondClearAt == 0)
+            m_uncleared++;
+        WeatherLightning.Flash(listener.Presence.ControllingClient, close);
+        listener.Struck = m_strike;
+        listener.ClearAt = now + FlashMs;
+        listener.SecondClearAt = now + SecondClearMs;
+    }
+
+    private void ClearFlashes(long now)
+    {
+        foreach (Listener listener in m_listeners.Values)
+        {
+            if (listener.ClearAt != 0 && now >= listener.ClearAt)
+            {
+                WeatherLightning.Clear(listener.Presence.ControllingClient);
+                listener.ClearAt = 0;
+            }
+            else if (listener.ClearAt == 0 && listener.SecondClearAt != 0 && now >= listener.SecondClearAt)
+            {
+                WeatherLightning.Clear(listener.Presence.ControllingClient);
+                listener.SecondClearAt = 0;
+                m_uncleared--;
+            }
+        }
     }
 
     private long NextThunder() => m_random.Next(ThunderMinMs, ThunderMaxMs + 1);
 
-    private void Play(ScenePresence presence, UUID thunder, long now)
+    private Listener Play(ScenePresence presence, long now)
     {
         if (!m_listeners.TryGetValue(presence.UUID, out Listener listener) || listener.Presence != presence)
+        {
+            if (listener is not null && listener.ClearAt + listener.SecondClearAt != 0)
+                m_uncleared--; // the viewer that was flashed is gone
             m_listeners[presence.UUID] = listener = new Listener { Presence = presence, RepeatAt = now };
+        }
 
         if (listener.Loop != m_loop)
         {
@@ -198,8 +296,7 @@ internal sealed class WeatherSounds
             listener.RepeatAt = now + RepeatMs;
         }
 
-        if (thunder != UUID.Zero)
-            Trigger(presence, thunder);
+        return listener;
     }
 
     private static void StartLoop(ScenePresence presence, UUID sound)

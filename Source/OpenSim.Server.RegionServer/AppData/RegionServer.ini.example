@@ -1243,6 +1243,11 @@
     ;# {sound_thunder_close} {enabled:true} {Sound of close thunder?} {} 3bdcade0-5871-4fa4-a58c-3c30026b3e4c
     ; sound_thunder_close = "3bdcade0-5871-4fa4-a58c-3c30026b3e4c"
 
+    ;# {lightning} {enabled:true} {Flash the sky before a thunderstorm's thunder?} {true false} true
+    ;; Each thunder of the thunderstorm preset has a short flash of the sky before it, brighter and
+    ;; sooner heard for a close strike. false: thunder without flashes.
+    ; lightning = true
+
     ;# {max_volumes_region} {enabled:true} {Most wind volumes in the region?} {} 16
     ;; The most wind volumes alive in the region at one time.
     ; max_volumes_region = 16
