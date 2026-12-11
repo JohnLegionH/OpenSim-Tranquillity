@@ -61,7 +61,7 @@ public class WeatherScriptPresetTests : OpenSimTestCase
     private readonly List<string> _changes = new();
 
     // A second call is the same region started again: one SceneHelpers keeps one data store.
-    private void Start(bool enabled = true)
+    private void Start(bool enabled = true, float maxTransition = 3600f)
     {
         var config = new IniConfigSource();
         config.AddConfig("ClientStack.LindenCaps").Set("Cap_EnvironmentSettings", "localhost");
@@ -72,7 +72,7 @@ public class WeatherScriptPresetTests : OpenSimTestCase
         _scene.RegionInfo.EstateSettings.EstateOwner = _owner;
 
         var wind = DispatchProxy.Create<IWindModule, WeatherWind>();
-        _weather = ((WeatherWind)(object)wind).Weather = new WeatherState(enabled, new WeatherLimits(), () => _now);
+        _weather = ((WeatherWind)(object)wind).Weather = new WeatherState(enabled, new WeatherLimits { MaxTransitionSeconds = maxTransition }, () => _now);
         _changes.Clear();
         _weather.WeatherChanged += now => _changes.Add(now.State);
         _scene.RegisterModuleInterface<IWindModule>(wind);
@@ -247,6 +247,22 @@ public class WeatherScriptPresetTests : OpenSimTestCase
         Assert.Equal("off", _weather.Current.State);
         Assert.Equal(0f, _weather.Current.TargetIntensity);
         Assert.Equal(new[] { "rain", "off" }, _changes);
+    }
+
+    [Fact]
+    public void ATransitionLongerThanTheRegionAllowsStillChangesTheState()
+    {
+        Start(maxTransition: 2f);
+
+        Assert.True(_env.SetWeatherPreset(_owner, "rain", 5));
+        Assert.Equal("rain", _weather.Current.State);
+        Assert.True(_env.ClearWeatherOverlay(_owner, 5));
+        Assert.Equal("off", _weather.Current.State);
+
+        Assert.True(_env.SetWeatherPreset(_owner, "snow", 5));
+        Assert.True(WeatherPresets.TryGet("fog", out ViewerEnvironment sky));
+        Assert.True(_env.SetWeatherOverlay(_owner, sky, 5));
+        Assert.Equal("off", _weather.Current.State);
     }
 
     [Fact]
