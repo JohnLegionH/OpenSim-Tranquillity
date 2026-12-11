@@ -233,7 +233,7 @@
     {
       "name": "trusted-hg-hardening",
       "repo": "JohnLegionH/OpenSim-Tranquillity",
-      "ref": "fb87f2e7e4ad2419df2cc95914542ffa4a806acb",
+      "ref": "e2c061c0b5dba56061ded199e6bdeb80fa17958e",
       "baseline_repo": "",
       "baseline_ref": "",
       "checks": "general",
