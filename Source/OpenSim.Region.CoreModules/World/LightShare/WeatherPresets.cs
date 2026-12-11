@@ -29,6 +29,9 @@ public static class WeatherPresets
         ("fog", Fog, GreyWater),
     };
 
+    /// <summary>The state name that takes the weather away; it names no preset.</summary>
+    public const string Off = "off";
+
     public static IReadOnlyList<string> Names { get; } = s_presets.Select(p => p.Name).ToArray();
 
     /// <summary>A new copy of the named preset. False when there is none of that name.</summary>

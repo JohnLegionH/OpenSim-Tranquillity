@@ -76,6 +76,12 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     // The weather overlay: shown to viewers in place of the region and parcel environments while set. Its sky is
     // never stored; for a built-in preset the name is saved, in the region's extra settings.
     private volatile ViewerEnvironment m_weather;
+    // The preset m_weather came from; null for no weather and for a caller's own sky.
+    private string m_preset;
+    // The region's weather state when [Weather] is enabled. It and what shows here are kept as one.
+    private IWeatherState m_state;
+    // Held over every change of what shows: script threads and the console both make them.
+    private readonly object m_showLock = new();
 
     private const string WeatherPresetSetting = "weather_preset";
 
@@ -227,6 +233,13 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             scene.EventManager.OnMakeChildAgent += m_sounds.Leave;
         }
 
+        IWeatherState state = scene.RequestModuleInterface<IWindModule>()?.Weather;
+        if (state is not null && state.Enabled)
+        {
+            m_state = state;
+            state.WeatherChanged += OnWeatherStateChanged;
+        }
+
         RestoreWeatherPreset();
 
         m_framets = 0;
@@ -245,6 +258,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             return;
 
         scene.EventManager.OnRegisterCaps -= OnRegisterCaps;
+        if (m_state is not null)
+            m_state.WeatherChanged -= OnWeatherStateChanged;
         if (m_sounds is not null)
         {
             scene.EventManager.OnFrame -= m_sounds.Tick;
@@ -255,33 +270,32 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
     #region IEnvironmentModule
     // A preset saved earlier is no longer what shows, so it must not come back after a restart.
-    public bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition) =>
-        ShowAndSave(setter, sky, transition, null);
-
-    private bool ShowAndSave(UUID setter, ViewerEnvironment sky, int transition, OSDMap saved)
+    public bool SetWeatherOverlay(UUID setter, ViewerEnvironment sky, int transition)
     {
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        SaveWeatherPreset(saved);
-        ShowWeather(sky);
-        m_sounds?.Set(null); // a sky of the caller's own has no sounds
-        ShowChangedSky(transition);
+        // The state first, with nothing marked as showing, so that its change neither refreshes viewers nor takes
+        // the caller's sky away again.
+        lock (m_showLock)
+        {
+            m_preset = null;
+            m_weather = null;
+        }
+        SetStateOffIfPreset(setter, transition);
+        lock (m_showLock)
+            Show(setter, sky, transition, null);
         return true;
     }
 
     public bool SetWeatherPreset(UUID setter, string name, int transition)
     {
-        if (!WeatherPresets.TryGet(name, out ViewerEnvironment sky) || !ShowAndSave(setter, sky, transition, new OSDMap
-        {
-            ["version"] = 1,
-            ["preset"] = name,
-            ["setter"] = setter,
-            ["time"] = Util.UnixTimeSinceEpoch(),
-        }))
+        if (!Enabled || !WeatherPresets.Names.Contains(name) || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        m_sounds?.Set(name);
+        // A change of the state shows the preset from its handler. With no change (or no state) it is shown here.
+        if (m_state?.Set(name, 1f, transition, UUID.Zero, setter, true) != WeatherResult.Changed)
+            ShowPreset(setter, name, transition);
         return true;
     }
 
@@ -290,11 +304,74 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         if (!Enabled || !WindVolumeAccess.MayChangeWind(m_scene, setter))
             return false;
 
-        SaveWeatherPreset(null);
-        m_weather = null;
-        m_sounds?.Set(null);
-        ShowChangedSky(transition);
+        if (!SetStateOffIfPreset(setter, transition))
+            Clear(transition);
         return true;
+    }
+
+    // A state that names a preset says one shows, so it must change when that preset stops showing. True when it did.
+    private bool SetStateOffIfPreset(UUID setter, int transition) =>
+        m_state is not null && WeatherPresets.Names.Contains(m_state.Current.State)
+        && m_state.Set(WeatherPresets.Off, 0f, transition, UUID.Zero, setter, true) == WeatherResult.Changed;
+
+    // The state was set, by a script or by this module. The state is read again under the lock, so that two changes
+    // made at once leave what shows matching the later one.
+    private void OnWeatherStateChanged(WeatherSnapshot changed)
+    {
+        lock (m_showLock)
+        {
+            WeatherSnapshot now = m_state.Current;
+            int transition = (int)(now.RampMs / 1000);
+            if (WeatherPresets.Names.Contains(now.State))
+            {
+                if (now.State != m_preset) // a new intensity alone changes nothing to see
+                    ShowPreset(now.SetByOwner, now.State, transition);
+            }
+            else if (m_preset is not null || now.State == WeatherPresets.Off && m_weather is not null)
+            {
+                Clear(transition);
+            }
+        }
+    }
+
+    private void ShowPreset(UUID setter, string name, int transition)
+    {
+        if (!WeatherPresets.TryGet(name, out ViewerEnvironment sky))
+            return;
+
+        lock (m_showLock)
+        {
+            Show(setter, sky, transition, new OSDMap
+            {
+                ["version"] = 1,
+                ["preset"] = name,
+                ["setter"] = setter,
+                ["time"] = Util.UnixTimeSinceEpoch(),
+            });
+            m_preset = name;
+            m_sounds?.Set(name);
+        }
+    }
+
+    private void Show(UUID setter, ViewerEnvironment sky, int transition, OSDMap saved)
+    {
+        SaveWeatherPreset(saved);
+        ShowWeather(sky);
+        if (saved is null)
+            m_sounds?.Set(null); // a sky of the caller's own has no sounds
+        ShowChangedSky(transition);
+    }
+
+    private void Clear(int transition)
+    {
+        lock (m_showLock)
+        {
+            SaveWeatherPreset(null);
+            m_weather = null;
+            m_preset = null;
+            m_sounds?.Set(null);
+            ShowChangedSky(transition);
+        }
     }
 
     // A viewer takes -1 as "this parcel has no environment of its own" and uses the region's, which is the weather.
@@ -465,7 +542,9 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
                 && WeatherPresets.TryGet(map["preset"].AsString(), out ViewerEnvironment sky))
             {
                 ShowWeather(sky);
-                m_sounds?.Set(map["preset"].AsString());
+                m_preset = map["preset"].AsString();
+                m_sounds?.Set(m_preset);
+                m_state?.Restore(m_preset, map["time"].AsInteger(), map["setter"].AsUUID());
                 return;
             }
             m_log.LogWarning("[Environment {Region}] the saved weather preset is not known and is ignored", m_scene.Name);

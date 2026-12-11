@@ -11,7 +11,7 @@ using OpenSim.Region.Framework.Interfaces;
 namespace OpenSim.Region.CoreModules.World.Wind;
 
 /// <summary>
-/// A region's weather state, in memory only.
+/// A region's weather state, held in memory.
 ///
 /// A set takes a lock, decides, and publishes a new immutable <see cref="WeatherSnapshot"/>. Readers take the current
 /// snapshot with a single volatile read and never wait. The change event is raised after the lock is released, once per
@@ -48,7 +48,15 @@ public sealed class WeatherState : IWeatherState
 
     public event Action<WeatherSnapshot> WeatherChanged;
 
-    public int Set(string state, float intensity, float transitionSeconds, UUID byObject, UUID byOwner)
+    public void Restore(string state, long sinceUnix, UUID byOwner)
+    {
+        if (!Enabled || !WeatherLimits.IsValidStateName(state)) return;
+        lock (m_writeLock)
+            Volatile.Write(ref m_current,
+                new WeatherSnapshot(state, 1f, 1f, 0, 0, sinceUnix, m_current.Serial, UUID.Zero, byOwner));
+    }
+
+    public int Set(string state, float intensity, float transitionSeconds, UUID byObject, UUID byOwner, bool unthrottled = false)
     {
         if (!Enabled) return WeatherResult.Disabled;
 
@@ -69,7 +77,7 @@ public sealed class WeatherState : IWeatherState
                 && MathF.Abs(intensity - now.TargetIntensity) < WeatherLimits.MinIntensityStep - StepTolerance)
                 return WeatherResult.Unchanged;
 
-            if (m_lastChangeMs is long last && nowMs - last < (long)(Limits.MinChangeIntervalSeconds * 1000f))
+            if (!unthrottled && m_lastChangeMs is long last && nowMs - last < (long)(Limits.MinChangeIntervalSeconds * 1000f))
                 return WeatherResult.Throttled;
 
             next = new WeatherSnapshot(

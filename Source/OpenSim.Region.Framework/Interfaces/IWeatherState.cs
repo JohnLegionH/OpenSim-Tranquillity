@@ -150,8 +150,9 @@ public sealed class WeatherSnapshot
 
 /// <summary>
 /// A region's weather state: a name and an intensity that a script of the estate sets and every script can read, so
-/// objects can react to the weather (close awnings, reef sails, start a rain sound). Held in memory only; a region
-/// starts with <see cref="WeatherSnapshot.Initial"/>. The wind module owns it, from the [Weather] section.
+/// objects can react to the weather (close awnings, reef sails, start a rain sound). The wind module owns it, from the
+/// [Weather] section, and holds it in memory: a region starts with <see cref="WeatherSnapshot.Initial"/>, or with the
+/// name of the weather preset saved for it.
 /// </summary>
 public interface IWeatherState
 {
@@ -176,7 +177,14 @@ public interface IWeatherState
     /// <param name="transitionSeconds">0 to <see cref="WeatherLimits.MaxTransitionSeconds"/>: the intensity ramps from where it is to the new value over this time.</param>
     /// <param name="byObject">The object whose script asks, for the record and the log.</param>
     /// <param name="byOwner">Its owner.</param>
-    int Set(string state, float intensity, float transitionSeconds, UUID byObject, UUID byOwner);
+    /// <param name="unthrottled">True for a change by the region's operator, which the interval between changes does not hold back.</param>
+    int Set(string state, float intensity, float transitionSeconds, UUID byObject, UUID byOwner, bool unthrottled = false);
+
+    /// <summary>
+    /// Puts back, at full intensity, the state a region had before it restarted. Not a change: nothing is raised and
+    /// the serial stays. Does nothing when weather is off or the name is not valid.
+    /// </summary>
+    void Restore(string state, long sinceUnix, UUID byOwner);
 
     /// <summary>Raised once after each change, with the new weather, on the thread that made the change.</summary>
     event Action<WeatherSnapshot> WeatherChanged;

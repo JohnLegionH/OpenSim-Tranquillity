@@ -1759,6 +1759,9 @@ public class OSSL_Api : IOSSL_Api, IScriptApi
     /// nothing changed: DISABLED when [Weather] is not enabled, NOT_ALLOWED unless the object's owner is the estate owner,
     /// an estate manager or a god, INVALID for a value outside its limits (never clamped), THROTTLED when the last change
     /// was too recent. The owner is checked before the values.
+    /// <para>The names of the built-in weather presets (clear, overcast, rain, thunderstorm, snow, desert, fog) show
+    /// that preset in the region and save it over restarts; "off", or any other name while a preset shows, takes it
+    /// away. The console command "environment weather" changes the same state.</para>
     /// </summary>
     public LSL_Integer osSetWeather(string state, LSL_Float intensity, LSL_Float transition)
     {
