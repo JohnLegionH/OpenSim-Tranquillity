@@ -143,7 +143,7 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             sb.AppendLine($"  caps              MaxBodyPairs={s.MaxBodyPairs} MaxContactConstraints={s.MaxContactConstraints}");
             sb.AppendLine($"  update errors     last={s.LastUpdateError} steps: BodyPairCacheFull={s.BodyPairCacheFullSteps} ManifoldCacheFull={s.ManifoldCacheFullSteps} ContactConstraintsFull={s.ContactConstraintsFullSteps}");
             sb.AppendLine($"  characters        {s.CharacterCount}");
-            sb.AppendLine($"  contact ring      capacity={s.ContactRingCapacity} dropped={s.DroppedContacts} (cumulative)");
+            sb.AppendLine($"  contact ring      capacity={s.ContactRingCapacity} peak={s.ContactRingPeak} dropped={s.DroppedContacts} (cumulative)");
             sb.AppendLine($"  job pools         JobPools={s.JobPools} threadsPerPool={s.JobThreadsPerPool} (ThreadCount {s.JobThreadCount}; process-wide); {JobThreadsHow(in s)}");
             sb.AppendLine($"  pools in use      {PoolsInUse(in s)}");
             sb.AppendLine($"  this region       pool={s.PoolIndex} waits={s.UpdateGateWaits} waitMs total={s.UpdateGateWaitMsTotal:0.0} max={s.UpdateGateWaitMsMax:0.0}; pool peakInside={s.PoolPeakInside}");

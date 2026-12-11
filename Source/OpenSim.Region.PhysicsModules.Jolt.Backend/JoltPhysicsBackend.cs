@@ -989,7 +989,9 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             lock (s_systemMapGate)
             {
                 _system = new PhysicsSystem(systemSettings);
-                _tempAllocator = TempAllocator.CreateDefault();
+                _tempAllocator = settings.TempAllocatorBytes > 0
+                    ? TempAllocator.CreateImplWithMallocFallback((uint)settings.TempAllocatorBytes)
+                    : TempAllocator.CreateDefault();
                 ClearContactValidateProc();
             }
             _system.Gravity = settings.Gravity;
@@ -1034,7 +1036,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
             // (OnContactAdded/Persisted/Removed), NOT a SetContactListener object; the handlers
             // subscribed above push into this ring, and OnBodyActivated / OnBodyDeactivated keep
             // the O(active) set.
-            _contactListener = new JoltContactListener(_settings.MaxContactConstraints * 2);
+            _contactListener = new JoltContactListener(_settings.ContactRingCapacity > 0
+                ? _settings.ContactRingCapacity : _settings.MaxContactConstraints * 2);
         }
 
         public void Dispose()
@@ -5357,6 +5360,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
                 MaxBodyPairs = _settings.MaxBodyPairs,
                 MaxContactConstraints = _settings.MaxContactConstraints,
                 ContactRingCapacity = _contactListener?.Capacity ?? 0,
+                ContactRingPeak = _contactListener?.PeakPushed ?? 0,
+                TempAllocatorBytes = _settings.TempAllocatorBytes,
                 DroppedContacts = _contactListener?.DroppedTotal ?? 0,
                 JobThreadCount = Volatile.Read(ref s_jobThreads),
                 JobPools = Volatile.Read(ref s_pools)?.Length ?? 0,
@@ -5731,6 +5736,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public JoltContactListener(int capacity) => _ring = new ContactReport[Math.Max(1, capacity)];
 
         internal int Capacity => _ring.Length;
+        private int _peakPushed;
+        internal int PeakPushed => Volatile.Read(ref _peakPushed);
         internal long DroppedTotal => Interlocked.Read(ref _droppedTotal);
 
         // OnContactAdded  -> ContactPhase.Begin    -> LSL collision_start
@@ -5754,7 +5761,10 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
 
         internal int Drain(Span<ContactReport> destination, out bool overflowed)
         {
-            int written = Math.Min(Volatile.Read(ref _writeIndex), _ring.Length);
+            int pushed = Volatile.Read(ref _writeIndex);
+            if (pushed > _peakPushed)
+                Volatile.Write(ref _peakPushed, pushed);
+            int written = Math.Min(pushed, _ring.Length);
             int count = Math.Min(written, destination.Length);
 
             _ring.AsSpan(0, count).CopyTo(destination);

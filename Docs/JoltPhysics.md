@@ -1883,6 +1883,33 @@ dotnet Tests/JoltPhysicsHarness/bin/Release/net10.0/JoltPhysicsHarness.dll --sce
 - Each run's summary line gives the speeds, distances, time to rest, peak height, tilt and the time
   the engine let the body sleep; `--out` also writes a CSV per run with one line per heartbeat.
 
+## Memory a region reserves
+
+Each Jolt region reserves its physics memory when it starts, whether the region uses it or not. These are the fixed
+allocations of one 256 x 256 m region with the default settings, as private (committed) bytes measured with
+`JoltPhysicsHarness --memory-profile attribution` on Windows x64:
+
+| Allocation | Default | Reserved | Setting |
+|---|---|---|---|
+| Scratch allocator for a physics update | binding default | 8.0 MiB | `TempAllocatorBytes` |
+| Body-pair queue | 65536 pairs | 5.4 MiB (82 bytes a pair) | `MaxBodyPairs` |
+| Contact constraints | 16384 | 4.3 MiB (260 to 330 bytes each) | `MaxContactConstraints` |
+| Contact report ring (managed) | 32768 reports | 1.9 MiB (60 bytes each) | `ContactRingCapacity` |
+| Bodies | 65536 | 2.5 MiB (about 40 bytes each) | `MaxBodies` |
+| Everything else of the region (terrain shape, layer tables) | | about 1.5 MiB | |
+
+The default job pool (2048 jobs, 8 barriers, one thread) is shared by all regions and reserves 0.5 MiB once; a larger
+job count costs about 0.8 KiB a job, so it is not a setting. The working set grows far less than these figures, because
+reserved memory is not touched until a step uses it; a host that limits private bytes counts all of it.
+
+What the three heaviest scenes needed (`--memory-profile sweep`; the least cap at which no capacity error was
+reported): 2000 physical boxes dropped into one pile, 4663 contact constraints and 4550 contact reports; 1000 boxes
+resting against each other on the terrain, 4007 and 4028; 50 driven cars, 102 and 205. The engine does not report how
+many body pairs it used, and no scene raised a body-pair error at any cap from 64 up. A cap below the need makes bodies
+fall through the ground. `jolt capacity` shows the ring's capacity, drops and peak for a running region.
+
+The harness mode is `JoltPhysicsHarness --memory-profile attribution | scene <a|b|c> | sweep <a|b|c>`.
+
 ## Console commands
 
 `jolt` acts on the region selected with `change region`; at the root prompt every region answers in

@@ -47,6 +47,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
         public int MaxBodies = 0;                  // 0 = automatic, from the region's capacity (ToBackendSettings)
         public int MaxBodyPairs = 0;               // 0 = automatic: BaseMaxBodyPairs
         public int MaxContactConstraints = 0;      // 0 = automatic: BaseMaxContactConstraints
+        public int ContactRingCapacity = 0;       // 0 = automatic: twice the resolved MaxContactConstraints
+        public int TempAllocatorBytes = 0;         // 0 = JoltPhysicsSharp's default scratch allocator
         public bool ScaleCapsWithArea = false;     // true: scale MaxBodyPairs / MaxContactConstraints by area too
         public int BodyUpdateBufferMax = 65536;
         public int CharacterUpdateBufferMax = 1024;
@@ -234,6 +236,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             c.MaxBodies = I(cfg, "MaxBodies", c.MaxBodies, 0, 8_388_607, warnings);   // Jolt's BodyID index limit
             c.MaxBodyPairs = I(cfg, "MaxBodyPairs", c.MaxBodyPairs, 0, 8_388_607, warnings);
             c.MaxContactConstraints = I(cfg, "MaxContactConstraints", c.MaxContactConstraints, 0, 8_388_607, warnings);
+            c.ContactRingCapacity = I(cfg, "ContactRingCapacity", c.ContactRingCapacity, 0, 16_777_216, warnings);
+            c.TempAllocatorBytes = I(cfg, "TempAllocatorBytes", c.TempAllocatorBytes, 0, 1_073_741_824, warnings);
             c.ScaleCapsWithArea = B(cfg, "ScaleCapsWithArea", c.ScaleCapsWithArea, warnings);
             c.AllowUnrecordedNative = B(cfg, "AllowUnrecordedNative", c.AllowUnrecordedNative, warnings);
             c.HonourConvexMesh = B(cfg, "HonourConvexMesh", c.HonourConvexMesh, warnings);
@@ -456,6 +460,8 @@ namespace OpenSim.Region.PhysicsModules.Jolt
             int contacts = MaxContactConstraints > 0 ? MaxContactConstraints : BaseMaxContactConstraints;
             s.MaxBodyPairs = ScaleCapsWithArea ? ScaleByArea(pairs, sizeX, sizeY) : pairs;
             s.MaxContactConstraints = ScaleCapsWithArea ? ScaleByArea(contacts, sizeX, sizeY) : contacts;
+            s.ContactRingCapacity = ContactRingCapacity;
+            s.TempAllocatorBytes = TempAllocatorBytes;
             return s;
         }
 

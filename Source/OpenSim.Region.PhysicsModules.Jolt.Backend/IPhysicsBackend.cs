@@ -551,6 +551,11 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public int MaxContactConstraints;
         public int CharacterCount;
         public int ContactRingCapacity;
+        /// <summary>The most contact reports one step has pushed into the ring since the region started, dropped ones included;
+        /// above <see cref="ContactRingCapacity"/> means the ring overflowed.</summary>
+        public int ContactRingPeak;
+        /// <summary>The scratch allocator size set for this region in bytes; 0 = the default allocator.</summary>
+        public int TempAllocatorBytes;
         /// <summary>Contacts dropped because the ring was full, cumulative.</summary>
         public long DroppedContacts;
         /// <summary>The resolved ThreadCount the job pools were sized from: TOTAL workers asked for, all pools (process-wide).</summary>
@@ -1047,6 +1052,15 @@ namespace OpenSim.Region.PhysicsModules.Jolt.Backend
         public int MaxBodies;
         public int MaxBodyPairs;
         public int MaxContactConstraints;
+
+        /// <summary>Capacity of the contact report ring, in reports (each 60 bytes, allocated at region start). 0 = twice
+        /// <see cref="MaxContactConstraints"/>, which is what the backend always used.</summary>
+        public int ContactRingCapacity;
+
+        /// <summary>Size in bytes of the region's scratch allocator for one physics update. 0 = JoltPhysicsSharp's default
+        /// allocator. A set value makes an allocator of that size that takes the rest from the heap when an update needs
+        /// more, so a small value costs speed in a busy region and never aborts.</summary>
+        public int TempAllocatorBytes;
 
         /// <summary>Worker threads, all job pools together. 0 = automatic: each pool's share of
         /// Environment.ProcessorCount - 1, at most 4 per pool (JoltPhysicsBackend.ResolveThreadCount).</summary>
