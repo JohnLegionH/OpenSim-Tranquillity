@@ -216,10 +216,10 @@ public class WeatherPresetWindTests : OpenSimTestCase
         Assert.True(handle > 0);
 
         Set("rain");
-        Assert.Equal(new Vector3(5f, 13f, 0f), _module.WindSpeedAt(Surface));
+        Assert.True(Vector3.Distance(new Vector3(5f, 13f, 0f), _module.WindSpeedAt(Surface)) < 0.001f);
 
         Set("off");
-        Assert.Equal(new Vector3(5f, 7f, 0f), _module.WindSpeedAt(Surface));
+        Assert.True(Vector3.Distance(new Vector3(5f, 7f, 0f), _module.WindSpeedAt(Surface)) < 0.001f);
         Assert.Equal(1, _module.WindVolumes.Count);
     }
 

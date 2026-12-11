@@ -38,6 +38,8 @@
 //   - Each update builds the new cell arrays (and, when the terrain changed, the new terrain statistics) and
 //     publishes them as one immutable snapshot. Samplers read the current snapshot without taking a lock, so they
 //     never wait for an update. Updates, WindSet and WindConfig still take turns with each other.
+//   - A weather preset can add a wind along the average wind direction to the surface wind and the wind aloft,
+//     as they are read; the cells themselves are not changed.
 // The wind states set with WindSet are held in memory only; they are lost when the region restarts.
 
 using System.Reflection;
@@ -138,6 +140,12 @@ public class ZephyrWind : IWindModelPlugin
     /// environment's day fraction is used. Present so the wind can be driven by a fixed time.
     /// </summary>
     public Func<float> DayFractionSource { get; set; }
+
+    /// <summary>
+    /// Supplies the speed in m/s to add along the average wind direction, above the water; null adds none. It is asked
+    /// at every read, from any thread.
+    /// </summary>
+    public Func<float> AddedSpeedSource { get; set; }
 
     #region IPlugin Members
 
@@ -496,7 +504,20 @@ public class ZephyrWind : IWindModelPlugin
             windmatrix = snapshot.WindsAloft;
 
         Vector2 wind = Bilinear(snapshot, windmatrix, fX, fY);
+        if (fZ >= h2o)
+            wind += AddedWind();
         return new Vector3(wind.X, wind.Y, 0f);
+    }
+
+    // The added wind, from the direction setting in use now. Zero, and nothing worked out, when no speed is added.
+    private Vector2 AddedWind()
+    {
+        float speed = AddedSpeedSource?.Invoke() ?? 0f;
+        if (speed == 0f)
+            return Vector2.Zero;
+
+        float direction = m_avgWindDirection * (MathF.PI / 180f);
+        return new Vector2(MathF.Cos(direction) * speed, MathF.Sin(direction) * speed);
     }
 
     /// <summary>The wind at the true position, bilinear between the cells, with no flooring.</summary>
@@ -614,10 +635,12 @@ public class ZephyrWind : IWindModelPlugin
         float stepX = _scene.RegionInfo.RegionSizeX / (float)ViewerCells;
         float stepY = _scene.RegionInfo.RegionSizeY / (float)ViewerCells;
 
+        // Worked out once, so one array carries one moment of a gust.
+        Vector2 added = AddedWind();
         for (int j = 0; j < ViewerCells; j++)
         {
             for (int i = 0; i < ViewerCells; i++)
-                viewer[j * ViewerCells + i] = Bilinear(snapshot, snapshot.WindsGround, i * stepX, j * stepY);
+                viewer[j * ViewerCells + i] = Bilinear(snapshot, snapshot.WindsGround, i * stepX, j * stepY) + added;
         }
 
         return viewer;

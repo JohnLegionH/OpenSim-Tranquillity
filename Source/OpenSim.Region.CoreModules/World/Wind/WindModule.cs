@@ -30,6 +30,7 @@ using System.Reflection;
 using Nini.Config;
 using OpenMetaverse;
 using OpenSim.Framework;
+using OpenSim.Region.CoreModules.World.Wind.Plugins;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 
@@ -63,6 +64,9 @@ public class WindModule : IWindModule
     // The region's weather state, from the same section. Off unless [Weather] enabled = true.
     private IWeatherState m_weather = new WeatherState(false);
 
+    // [Weather] preset_wind: whether a weather preset's name as the state adds that preset's wind.
+    private bool m_presetWind = true;
+
     // Simplified windSpeeds based on the fact that the client protocal tracks at a resolution of 16m
     private Vector2[] windSpeeds = new Vector2[16 * 16];
 
@@ -73,6 +77,8 @@ public class WindModule : IWindModule
         m_windConfig = config.Configs["Wind"];
         m_windVolumes = CreateWindVolumes(config.Configs["Weather"]);
         m_weather = CreateWeather(config.Configs["Weather"]);
+        if (config.Configs["Weather"] is IConfig weatherSection)
+            m_presetWind = ReadSwitch(weatherSection, "preset_wind", true);
 
 //            string desiredWindPlugin = m_dWindPluginName;
 
@@ -148,6 +154,16 @@ public class WindModule : IWindModule
             m_pluginDiscovery.GetType().Name,
             discoveredNodes.Count,
             m_availableWindPlugins.Count);
+
+        // Only ZephyrWind takes a preset's wind; another wind model's wind is left as it is.
+        if (m_presetWind && m_weather.Enabled)
+        {
+            foreach (IWindModelPlugin windPlugin in m_availableWindPlugins.Values)
+            {
+                if (windPlugin is ZephyrWind zephyr)
+                    zephyr.AddedSpeedSource = () => PresetWind.Speed(m_weather);
+            }
+        }
 
         // Check for desired plugin
         if (m_availableWindPlugins.ContainsKey(m_dWindPluginName))
