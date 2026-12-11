@@ -294,7 +294,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             return false;
 
         // A change of the state shows the preset from its handler. With no change (or no state) it is shown here.
-        if (m_state?.Set(name, 1f, transition, UUID.Zero, setter, true) != WeatherResult.Changed)
+        if (m_state is null || SetState(name, 1f, transition, setter) != WeatherResult.Changed)
             ShowPreset(setter, name, transition);
         return true;
     }
@@ -312,7 +312,13 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     // A state that names a preset says one shows, so it must change when that preset stops showing. True when it did.
     private bool SetStateOffIfPreset(UUID setter, int transition) =>
         m_state is not null && WeatherPresets.Names.Contains(m_state.Current.State)
-        && m_state.Set(WeatherPresets.Off, 0f, transition, UUID.Zero, setter, true) == WeatherResult.Changed;
+        && SetState(WeatherPresets.Off, 0f, transition, setter) == WeatherResult.Changed;
+
+    // The module's own change of the state, which min_change_interval does not hold back. The state refuses a
+    // transition above max_transition; it is shortened here, so that the state still follows what shows.
+    private int SetState(string name, float intensity, int transition, UUID setter) =>
+        m_state.Set(name, intensity, Math.Clamp(transition, 0f, m_state.Limits.MaxTransitionSeconds),
+            UUID.Zero, setter, true);
 
     // The state was set, by a script or by this module. The state is read again under the lock, so that two changes
     // made at once leave what shows matching the later one.
