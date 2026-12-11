@@ -266,6 +266,23 @@ public class WeatherScriptPresetTests : OpenSimTestCase
     }
 
     [Fact]
+    public void TurningTheWeatherOffUnderAShortMaxTransitionLeavesNoPresetInTheState()
+    {
+        Start(maxTransition: 2f);
+        Assert.Equal(WeatherResult.Changed, ScriptSets("rain"));
+        _changes.Clear();
+
+        Assert.True(_env.ClearWeatherOverlay(_owner, 5));
+
+        Assert.False(Shows);
+        Assert.Equal("off", _weather.Current.State);
+        Assert.Equal(new[] { "off" }, _changes);
+        // A script that asks for the same weather again is a change, and the preset shows again.
+        Assert.Equal(WeatherResult.Changed, ScriptSets("rain"));
+        Assert.True(Shows);
+    }
+
+    [Fact]
     public void ClearingWithNoPresetShowingLeavesTheState()
     {
         Start();
