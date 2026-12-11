@@ -7,7 +7,11 @@
 
 using System.Reflection;
 using OpenMetaverse;
+using Nini.Config;
 using OpenSim.Framework;
+using OpenSim.Region.CoreModules.World.Estate;
+using OpenSim.Region.CoreModules.World.Land;
+using OpenSim.Region.CoreModules.World.LightShare;
 using OpenSim.Region.CoreModules.World.Wind;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
@@ -44,6 +48,10 @@ public class WeatherChangedScriptTests
             listen(integer c, string n, key k, string m) {
                 if (m == ""set " + tag + @""" || m == ""same " + tag + @""")
                     llSay(0, """ + tag + @" set "" + (string)" + Set(engine) + @"(""storm"", 0.75, 0.0));
+                else if (m == ""rain " + tag + @""")
+                    llSay(0, """ + tag + @" set "" + (string)" + Set(engine) + @"(""rain"", 1.0, 0.0));
+                else if (m == ""off " + tag + @""")
+                    llSay(0, """ + tag + @" set "" + (string)" + Set(engine) + @"(""off"", 0.0, 0.0));
                 else if (m == ""get " + tag + @""")
                     llSay(0, """ + tag + @" got "" + llList2CSV(" + Get(engine) + @"()));
             }
@@ -58,6 +66,7 @@ public class WeatherChangedScriptTests
         public readonly SchedulerHarness H;
         public readonly IWeatherState Weather;
         public readonly string Engine;
+        public readonly EnvironmentModule Environment = new();
 
         public Rig(string engine, bool weatherOn)
         {
@@ -79,7 +88,16 @@ public class WeatherChangedScriptTests
             // As the wind module does in a region (WindModule.AddRegion).
             Weather.WeatherChanged += _ => WindModule.TellScriptsWeatherChanged(H.Scene);
             H.Scene.RegisterModuleInterface<IWindModule>(proxy);
+
+            var sky = new IniConfigSource();
+            sky.AddConfig("ClientStack.LindenCaps").Set("Cap_EnvironmentSettings", "localhost");
+            H.Scene.RegionInfo.EstateSettings.EstateOwner = EstateOwner;
+            SceneHelpers.SetupSceneModules(H.Scene, sky, Environment, new TestEventQueueGetModule(),
+                new LandManagementModule(), new EstateManagementModule());
         }
+
+        /// <summary>Whether a weather sky shows: a viewer is then told a parcel has none of its own.</summary>
+        public bool SkyShows => Environment.ViewerParcelEnvironmentVersion(5) == -1;
 
         public void Rez(string tag, UUID owner)
         {
@@ -170,6 +188,27 @@ public class WeatherChangedScriptTests
         rig.Quiet(800, "L heard ");
         Assert.Equal(1, rig.CountStart("L heard "));
         Assert.Equal(1, rig.CountStart("E heard "));
+    }
+
+    [Theory]
+    [InlineData(Phlox)]
+    [InlineData(YEngine)]
+    public void TheEstatesScriptShowsAPresetByNameAndTurnsItOff(string engine)
+    {
+        using var rig = new Rig(engine, weatherOn: true);
+        rig.Rez("E", EstateOwner);
+        rig.Rez("G", UUID.Random());
+
+        Assert.Equal("G set -2", rig.Ask("rain G", "G set "));   // WEATHER_ERR_NOT_ALLOWED
+        Assert.False(rig.SkyShows);
+
+        Assert.Equal("E set 1", rig.Ask("rain E", "E set "));
+        Assert.True(rig.SkyShows);
+        Assert.StartsWith("G got rain, 1.0", rig.Ask("get G", "G got "));
+
+        Assert.Equal("E set 1", rig.Ask("off E", "E set "));
+        Assert.False(rig.SkyShows);
+        Assert.StartsWith("G got off, 0.0", rig.Ask("get G", "G got "));
     }
 
     [Theory]
