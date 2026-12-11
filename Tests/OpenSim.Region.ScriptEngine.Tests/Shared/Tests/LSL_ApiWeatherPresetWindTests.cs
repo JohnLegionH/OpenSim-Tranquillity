@@ -80,7 +80,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Tests
             engine.AddRegion(m_scene);
 
             m_lsl = new LSL_Api();
-            m_lsl.Initialize(engine, group.RootPart, null);
+            m_lsl.Initialize(engine, group.RootPart, null!);
             var item = new TaskInventoryItem { ItemID = UUID.Random(), OwnerID = owner, Name = "weather script" };
             m_ossl = new OSSL_Api();
             m_ossl.Initialize(engine, group.RootPart, item);
