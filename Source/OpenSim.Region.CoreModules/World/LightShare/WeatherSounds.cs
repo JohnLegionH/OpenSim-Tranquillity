@@ -300,13 +300,18 @@ internal sealed class WeatherSounds
     }
 
     private static void StartLoop(ScenePresence presence, UUID sound)
-        => presence.ControllingClient.SendPlayAttachedSound(
+    {
+        // The avatar's own full updates (sent when its falling rain changes) name the loop, or they would remove it.
+        presence.OwnViewerLoopSound = sound;
+        presence.ControllingClient.SendPlayAttachedSound(
             sound, presence.UUID, presence.UUID, Gain, (byte)SoundFlags.Loop);
+    }
 
     private static void StopLoop(ScenePresence presence, Listener listener)
     {
         if (listener.Loop == UUID.Zero)
             return;
+        presence.OwnViewerLoopSound = UUID.Zero;
         presence.ControllingClient.SendPlayAttachedSound(
             UUID.Zero, presence.UUID, presence.UUID, 0f, (byte)SoundFlags.Stop);
         listener.Loop = UUID.Zero;

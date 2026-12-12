@@ -7628,19 +7628,37 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         // data(2), text(1), text color(4), media url(1), PSBlock(1), ExtramParams(1),
         // sound id(16), sound owner(16) gain (4), flags (1), radius (4)
         //  jointtype(1) joint pivot(12) joint offset(12)
-        // A viewer reads the particle system of any object update, an avatar's included. Only the avatar's own viewer
-        // is given one, so what an avatar sees around itself (weather) is not drawn for every viewer that sees it.
-        byte[] particles = data == recipient ? data.OwnViewerParticles : null;
+        // A viewer reads the particle system and the attached sound of any object update, an avatar's included. Only
+        // the avatar's own viewer is given them, so what an avatar sees and hears around itself (weather) is not
+        // drawn for every viewer that sees it. A null sound in a full update removes a looping sound attached to
+        // the object (LLViewerObject::setAttachedSound), so while a loop plays the update has to name it.
+        bool own = data == recipient;
+        byte[] particles = own ? data.OwnViewerParticles : null;
+        UUID loop = own ? data.OwnViewerLoopSound : UUID.Zero;
+        zc.AddZeros(2 + 1 + 4 + 1); // data, text, text colour, media url
         if (particles is { Length: > 0 and <= byte.MaxValue })
         {
-            zc.AddZeros(2 + 1 + 4 + 1);
             zc.AddByte((byte)particles.Length);
             zc.AddBytes(particles, particles.Length);
-            zc.AddZeros(1 + 16 + 16 + 4 + 1 + 4 + 1 + 12 + 12);
-            return;
         }
-        const int lastzeros = 2 + 1 + 4 + 1 + 1 + 1 + 16 + 16 + 4 + 1 + 4 + 1 + 12 + 12;
-        zc.AddZeros(lastzeros);
+        else
+        {
+            zc.AddByte(0);
+        }
+        zc.AddByte(0); // extra params
+        if (loop == UUID.Zero)
+        {
+            zc.AddZeros(16 + 16 + 4 + 1 + 4);
+        }
+        else
+        {
+            zc.AddUUID(loop);
+            zc.AddUUID(data.UUID); // owner
+            zc.AddFloat(1f);       // gain
+            zc.AddByte((byte)SoundFlags.Loop);
+            zc.AddZeros(4);        // radius
+        }
+        zc.AddZeros(1 + 12 + 12); // joint type, pivot, offset
     }
 
     /// <summary>

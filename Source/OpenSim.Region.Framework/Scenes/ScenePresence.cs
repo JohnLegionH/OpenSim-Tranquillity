@@ -118,6 +118,14 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     /// </summary>
     public byte[] OwnViewerParticles { get; set; }
 
+    /// <summary>
+    /// A looping sound the avatar's own viewer has attached to the avatar, or UUID.Zero. A viewer applies the sound
+    /// fields of every full update of an object, and a null sound there removes a looping sound attached to it
+    /// (LLViewerObject::setAttachedSound), so while a loop is playing the avatar's full update to its own viewer
+    /// must name it. Written only into that update; not saved.
+    /// </summary>
+    public UUID OwnViewerLoopSound { get; set; }
+
     public void TriggerScenePresenceUpdated()
     {
         m_scene?.EventManager.TriggerScenePresenceUpdated(this);

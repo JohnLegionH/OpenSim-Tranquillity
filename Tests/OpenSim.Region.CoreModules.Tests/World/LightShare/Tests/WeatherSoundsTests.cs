@@ -349,4 +349,32 @@ public class WeatherSoundsTests : OpenSimTestCase
         }
         Assert.Equal(items.Count, items.Select(i => i["inventoryID"]).Distinct().Count());
     }
+
+    [Fact]
+    public void TheLoopPlaying_IsTheOneTheAvatarsOwnFullUpdateNames()
+    {
+        ScenePresence presence = Start();
+        Assert.Equal(UUID.Zero, presence.OwnViewerLoopSound);
+
+        Preset("rain");
+        Assert.Equal(RainLight, presence.OwnViewerLoopSound);
+
+        Preset("thunderstorm");
+        Assert.Equal(RainHeavy, presence.OwnViewerLoopSound);
+
+        Assert.True(_env.ClearWeatherOverlay(_owner, 0));
+        Frame();
+        Assert.Equal(UUID.Zero, presence.OwnViewerLoopSound);
+    }
+
+    [Fact]
+    public void AnAvatarLeavingTheRegion_NoLongerNamesTheLoop()
+    {
+        ScenePresence presence = Start();
+        Preset("rain");
+
+        _scene.EventManager.TriggerOnMakeChildAgent(presence);
+
+        Assert.Equal(UUID.Zero, presence.OwnViewerLoopSound);
+    }
 }

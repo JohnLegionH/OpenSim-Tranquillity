@@ -73,7 +73,11 @@ public class OwnViewerParticlesTests : OpenSimTestCase
     }
 
     /// <summary>What a viewer reads as the PSBlock of the one avatar block of the last ObjectUpdate sent to it.</summary>
-    private static byte[] PsBlock(Viewer viewer, ScenePresence avatar)
+    private static byte[] PsBlock(Viewer viewer, ScenePresence avatar) => Fields(viewer, avatar).Particles;
+
+    private sealed record AvatarFields(byte[] Particles, UUID Sound, UUID SoundOwner, float Gain, byte SoundFlags);
+
+    private static AvatarFields Fields(Viewer viewer, ScenePresence avatar)
     {
         viewer.Client.FlushPrimUpdates(); // what the arrivals queued
         viewer.Server.BuffersSent.Clear();
@@ -100,9 +104,13 @@ public class OwnViewerParticlesTests : OpenSimTestCase
         byte[] block = data[pos..(pos + length)];
         pos += length;
         pos += 1 + data[pos]; // ExtraParams
+        var sound = new UUID(data, pos);
+        var owner = new UUID(data, pos + 16);
+        float gain = Utils.BytesToFloat(data, pos + 32);
+        byte flags = data[pos + 36];
         pos += 16 + 16 + 4 + 1 + 4 + 1 + 12 + 12;
         Assert.Equal(data.Length, pos);
-        return block;
+        return new AvatarFields(block, sound, owner, gain, flags);
     }
 
     private static byte[] Rain()
@@ -165,5 +173,57 @@ public class OwnViewerParticlesTests : OpenSimTestCase
         viewer.Presence.OwnViewerParticles = new byte[300];
 
         Assert.Empty(PsBlock(viewer, viewer.Presence));
+    }
+
+    [Fact]
+    public void AnAvatarsOwnViewer_ReadsTheLoopAttachedToIt()
+    {
+        Viewer viewer = AddViewer();
+        UUID loop = UUID.Random();
+        viewer.Presence.OwnViewerLoopSound = loop;
+        viewer.Presence.OwnViewerParticles = Rain();
+
+        AvatarFields read = Fields(viewer, viewer.Presence);
+
+        Assert.Equal(loop, read.Sound);
+        Assert.Equal(viewer.Presence.UUID, read.SoundOwner);
+        Assert.Equal(1f, read.Gain);
+        Assert.Equal((byte)SoundFlags.Loop, read.SoundFlags);
+        Assert.Equal(Rain(), read.Particles);
+    }
+
+    [Fact]
+    public void TheLoopAlone_IsReadWithNoParticleSystem()
+    {
+        Viewer viewer = AddViewer();
+        UUID loop = UUID.Random();
+        viewer.Presence.OwnViewerLoopSound = loop;
+
+        AvatarFields read = Fields(viewer, viewer.Presence);
+
+        Assert.Equal(loop, read.Sound);
+        Assert.Empty(read.Particles);
+    }
+
+    [Fact]
+    public void AnotherViewer_IsNotSentTheLoop()
+    {
+        Viewer viewer = AddViewer();
+        ScenePresence other = SceneHelpers.AddScenePresence(viewer.Scene, UUID.Random());
+        other.OwnViewerLoopSound = UUID.Random();
+
+        Assert.Equal(UUID.Zero, Fields(viewer, other).Sound);
+    }
+
+    [Fact]
+    public void WithNoLoop_TheSoundFieldsAreEmpty()
+    {
+        Viewer viewer = AddViewer();
+        viewer.Presence.OwnViewerParticles = Rain();
+
+        AvatarFields read = Fields(viewer, viewer.Presence);
+
+        Assert.Equal(UUID.Zero, read.Sound);
+        Assert.Equal(0, read.SoundFlags);
     }
 }
