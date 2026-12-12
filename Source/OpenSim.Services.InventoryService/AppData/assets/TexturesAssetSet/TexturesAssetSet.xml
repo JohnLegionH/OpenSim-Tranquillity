@@ -923,4 +923,16 @@
     <Key Name = "fileName" Value = "5b53359e-59dd-d8a2-04c3-9e65134da47a.jp2" />
   </Section>
 
+  <Section Name="Weather rain sheet">
+    <Key Name="assetID" Value="980eb98e-4aba-449f-bbcf-039394c7f5dd" />
+    <Key Name="name" Value="Weather rain sheet" />
+    <Key Name="assetType" Value="0" />
+    <Key Name="fileName" Value="WeatherRainSheet.j2c" />
+  </Section>
+  <Section Name="Weather snow sheet">
+    <Key Name="assetID" Value="2ce3257b-3dbe-463c-87f4-e6d446c9f4f9" />
+    <Key Name="name" Value="Weather snow sheet" />
+    <Key Name="assetType" Value="0" />
+    <Key Name="fileName" Value="WeatherSnowSheet.j2c" />
+  </Section>
 </Nini>

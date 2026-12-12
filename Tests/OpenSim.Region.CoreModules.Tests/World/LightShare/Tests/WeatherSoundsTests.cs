@@ -6,6 +6,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+using System.Reflection;
 using System.Xml.Linq;
 using Nini.Config;
 using OpenMetaverse;
@@ -13,6 +14,7 @@ using OpenSim.Framework;
 using OpenSim.Region.CoreModules.World.Estate;
 using OpenSim.Region.CoreModules.World.Land;
 using OpenSim.Region.CoreModules.World.LightShare;
+using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Tests.Common;
 using Xunit;
@@ -22,6 +24,22 @@ namespace OpenSim.Region.CoreModules.Tests.World.LightShare;
 /// <summary>What avatars are sent to hear while a weather preset shows.</summary>
 public class WeatherSoundsTests : OpenSimTestCase
 {
+    /// <summary>A wind module whose wind is the same everywhere; it answers what a script's llWind gets (WindSpeed).</summary>
+    private class FlatWind : DispatchProxy
+    {
+        public Vector3 Wind;
+
+        protected override object Invoke(MethodInfo targetMethod, object[] args)
+        {
+            if (targetMethod.Name == "WindSpeed")
+                return Wind;
+            Type result = targetMethod.ReturnType;
+            return result == typeof(void) || !result.IsValueType ? null : Activator.CreateInstance(result);
+        }
+    }
+
+    private FlatWind _wind;
+
     private static readonly UUID RainLight = new("45feb3f1-a9f6-4e63-ae0f-f82c5baa53e8");
     private static readonly UUID RainHeavy = new("53f25ff7-2fb0-4a52-98b5-5c860d81e60f");
     private static readonly UUID Wind = new("3a9c8b9c-9c0e-434b-8ec2-3b3bf48da744");
@@ -39,7 +57,7 @@ public class WeatherSoundsTests : OpenSimTestCase
     private TestScene _scene;
     private EnvironmentModule _env;
 
-    private ScenePresence Start(Action<IConfig> weather = null, bool enabled = true)
+    private ScenePresence Start(Action<IConfig> weather = null, bool enabled = true, Vector3? wind = null)
     {
         var config = new IniConfigSource();
         config.AddConfig("ClientStack.LindenCaps").Set("Cap_EnvironmentSettings", "localhost");
@@ -50,6 +68,13 @@ public class WeatherSoundsTests : OpenSimTestCase
         _env = new EnvironmentModule { SoundClock = () => _now, SoundRandom = new Random(1) };
         _scene = _helpers.SetupScene("Weather test region", _regionId, 1000, 1000, config);
         _scene.RegionInfo.EstateSettings.EstateOwner = _owner;
+        if (wind is not null)
+        {
+            var module = DispatchProxy.Create<IWindModule, FlatWind>();
+            _wind = (FlatWind)(object)module;
+            _wind.Wind = wind.Value;
+            _scene.RegisterModuleInterface<IWindModule>(module);
+        }
         var land = new LandManagementModule();
         SceneHelpers.SetupSceneModules(_scene, config, _env, new TestEventQueueGetModule(), land, new EstateManagementModule());
         land.EventManagerOnNoLandDataFromStorage();
@@ -146,18 +171,72 @@ public class WeatherSoundsTests : OpenSimTestCase
         Assert.InRange(close, 1, Triggers(presence, ThunderDistant) / 2);
     }
 
-    [Theory]
-    [InlineData("snow")]
-    [InlineData("overcast")]
-    public void SnowAndOvercast_PlayTheWindLoop(string preset)
+    [Fact]
+    public void Overcast_PlaysTheWindLoop_WhateverTheWind()
     {
         ScenePresence presence = Start();
 
-        Preset(preset);
+        Preset("overcast");
         Frame(60_000);
 
         Assert.Equal(Wind, LoopOn(presence));
         Assert.Empty(Client(presence).TriggeredSounds);
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(2f)]  // the speed the snow preset adds
+    [InlineData(7.9f)]
+    public void Snow_PlaysNoWindLoop_UnlessTheWindAtTheAvatarIsStrong(float speed)
+    {
+        ScenePresence presence = Start(wind: new Vector3(speed, 0f, 0f));
+
+        Preset("snow");
+        Frame(60_000);
+
+        Assert.Equal(UUID.Zero, LoopOn(presence));
+        Assert.Empty(Client(presence).AttachedSounds.Where(s => s.Flags == Loop));
+        Assert.Empty(Client(presence).TriggeredSounds);
+    }
+
+    [Theory]
+    [InlineData(8f, 0f)]
+    [InlineData(0f, -9f)]
+    [InlineData(6f, 6f)]  // 8.5 m/s along the ground, in any direction
+    public void Snow_PlaysTheWindLoop_WhenTheWindAtTheAvatarIsStrong(float x, float y)
+    {
+        ScenePresence presence = Start(wind: new Vector3(x, y, 0f));
+
+        Preset("snow");
+        Frame(60_000);
+
+        Assert.Equal(Wind, LoopOn(presence));
+    }
+
+    [Fact]
+    public void Snow_WindLoop_FollowsTheWind_WithRoomBetweenStartAndStop()
+    {
+        ScenePresence presence = Start(wind: new Vector3(2f, 0f, 0f));
+        Preset("snow");
+        Assert.Equal(UUID.Zero, LoopOn(presence));
+
+        _wind.Wind = new Vector3(9f, 0f, 0f);
+        Frame(5000);
+        Assert.Equal(Wind, LoopOn(presence));
+
+        _wind.Wind = new Vector3(7f, 0f, 0f); // still gusty: no stop and start at the threshold
+        Frame(5000);
+        Assert.Equal(Wind, LoopOn(presence));
+        Frame(15_000); // the loop is sent a second time 10 s after the first, for a viewer that was not ready
+        int sent = Client(presence).AttachedSounds.Count;
+        Frame(5000);
+        Assert.Equal(sent, Client(presence).AttachedSounds.Count);
+        Assert.Equal(Wind, LoopOn(presence));
+
+        _wind.Wind = new Vector3(4f, 0f, 0f);
+        Frame(5000);
+        Assert.Equal(UUID.Zero, LoopOn(presence));
+        Assert.Equal(UUID.Zero, presence.OwnViewerLoopSound);
     }
 
     [Theory]

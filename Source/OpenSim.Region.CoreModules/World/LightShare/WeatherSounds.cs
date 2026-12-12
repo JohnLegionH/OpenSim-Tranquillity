@@ -85,6 +85,15 @@ internal sealed class WeatherSounds
     /// <summary>A flash is cleared a second time, should a resent flash have reached the viewer after the first clear.</summary>
     private const long SecondClearMs = 2000;
     private const float Gain = 1f;
+    /// <summary>
+    /// Snow plays its wind loop only while the wind at the avatar is strong: from this speed along the ground, in m/s
+    /// (a thunderstorm's preset wind is 14 with lulls to about 8, rain's 6, snow's own 2). Light snow is quiet.
+    /// </summary>
+    internal const float StrongWind = 8f;
+    /// <summary>Once on, the snow's wind loop stops only when the wind falls under this, so a wind about the threshold does not start and stop it.</summary>
+    internal const float CalmWind = 6f;
+    /// <summary>The wind at an avatar is read this often at most, for the preset whose wind sound follows the wind.</summary>
+    private const long WindCheckMs = 1000;
 
     private sealed class Listener
     {
@@ -94,6 +103,9 @@ internal sealed class WeatherSounds
         public long RepeatAt;
         /// <summary>The number of the last strike this viewer was shown.</summary>
         public int Struck;
+        /// <summary>For a preset whose wind sound follows the wind: whether the wind at the avatar is strong, and when it is read next.</summary>
+        public bool Windy;
+        public long WindAt;
         /// <summary>When to clear the flash, and when to clear it again; 0 when there is nothing to clear.</summary>
         public long ClearAt;
         public long SecondClearAt;
@@ -109,6 +121,7 @@ internal sealed class WeatherSounds
     private volatile string m_preset;
     private string m_playing;
     private UUID m_loop;
+    private bool m_windGated;
     private UUID m_repeated;
     private bool m_thunder;
     private long m_thunderAt;
@@ -209,6 +222,7 @@ internal sealed class WeatherSounds
     private void Change(string preset, long now)
     {
         m_playing = preset;
+        m_windGated = preset == "snow";
         (m_loop, m_repeated, m_thunder) = preset switch
         {
             "rain" => (m_settings.Rain, UUID.Zero, false),
@@ -219,6 +233,8 @@ internal sealed class WeatherSounds
         ScheduleThunder(now);
         foreach (Listener listener in m_listeners.Values)
         {
+            listener.Windy = false;
+            listener.WindAt = 0;
             listener.RepeatAt = now;
             if (listener.ClearAt != 0)
                 listener.ClearAt = now; // a flash does not outlast its storm
@@ -273,20 +289,21 @@ internal sealed class WeatherSounds
             m_listeners[presence.UUID] = listener = new Listener { Presence = presence, RepeatAt = now };
         }
 
-        if (listener.Loop != m_loop)
+        UUID loop = m_windGated ? LoopInTheWind(presence, listener, now) : m_loop;
+        if (listener.Loop != loop)
         {
             StopLoop(presence, listener);
-            if (m_loop != UUID.Zero)
+            if (loop != UUID.Zero)
             {
-                StartLoop(presence, m_loop);
-                listener.Loop = m_loop;
+                StartLoop(presence, loop);
+                listener.Loop = loop;
                 listener.ResendAt = now + ResendMs;
             }
         }
         else if (listener.ResendAt != 0 && now >= listener.ResendAt)
         {
-            if (m_loop != UUID.Zero)
-                StartLoop(presence, m_loop);
+            if (loop != UUID.Zero)
+                StartLoop(presence, loop);
             listener.ResendAt = 0;
         }
 
@@ -297,6 +314,23 @@ internal sealed class WeatherSounds
         }
 
         return listener;
+    }
+
+    /// <summary>
+    /// The loop of a preset whose sound follows the wind: heard while the wind at this avatar is strong. The wind is the
+    /// one the falling rain leans with and a script's llWind returns.
+    /// </summary>
+    private UUID LoopInTheWind(ScenePresence presence, Listener listener, long now)
+    {
+        if (m_loop == UUID.Zero)
+            return UUID.Zero;
+        if (now >= listener.WindAt)
+        {
+            listener.WindAt = now + WindCheckMs;
+            float speed = WeatherWind.Horizontal(WeatherWind.At(m_scene, presence));
+            listener.Windy = speed >= (listener.Windy ? CalmWind : StrongWind);
+        }
+        return listener.Windy ? m_loop : UUID.Zero;
     }
 
     private static void StartLoop(ScenePresence presence, UUID sound)

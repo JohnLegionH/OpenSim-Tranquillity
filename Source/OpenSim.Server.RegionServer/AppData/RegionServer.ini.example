@@ -1230,8 +1230,9 @@
 
     ;; The sounds of the weather presets, heard only with enabled = true: rain plays sound_rain;
     ;; thunderstorm plays sound_heavy_rain and sound_wind, with thunder every 8 to 30 seconds
-    ;; (sound_thunder_distant, sometimes sound_thunder_close); snow and overcast play sound_wind;
-    ;; desert, fog and clear are silent. The defaults are sounds of the default asset set, so the
+    ;; (sound_thunder_distant, sometimes sound_thunder_close); overcast plays sound_wind; snow plays
+    ;; sound_wind only to an avatar where the wind along the ground is 8 m/s or more (and stops under
+    ;; 6), so light snow is quiet; desert, fog and clear are silent. The defaults are sounds of the default asset set, so the
     ;; asset service of a grid must have loaded it. A replacement should be a seamless loop of about
     ;; 10 seconds (thunder: any length). Leave a value empty for no sound.
     ;# {sound_rain} {enabled:true} {Sound of rain?} {} 45feb3f1-a9f6-4e63-ae0f-f82c5baa53e8
@@ -1259,13 +1260,27 @@
     ;; thunderstorm) and the snow preset falling snow, around each avatar and drawn by that avatar's own viewer alone. No
     ;; object is placed in the region and nothing is saved. The fall leans with the region's wind, begins for an avatar
     ;; who arrives later and ends for one who leaves and when the weather goes. It is not stopped by a roof. false: no
-    ;; falling rain or snow (the sky, wind and sounds stay).
+    ;; falling rain or snow (the sky, wind and sounds stay). Each particle is a large square that carries a picture of
+    ;; many streaks or flakes (texture_rain, texture_snow, below), so a few hundred show many thousands of drops. The
+    ;; fall leans the way the region's wind at the avatar blows, the same wind a script's llWind returns: a little in
+    ;; rain, a lot and with the gusts in a thunderstorm, hardly at all in snow.
     ; precipitation = true
+
+    ;# {texture_rain} {enabled:true} {Picture on each particle of rain and thunderstorm?} {} 980eb98e-4aba-449f-bbcf-039394c7f5dd
+    ;; The pictures on the particles: assets of the default library, so the asset service of a grid must have loaded
+    ;; it. A replacement should be a 1024 x 1024 picture with an alpha channel that has its drops on a transparent
+    ;; ground and fades to nothing at its edges; in rain the streaks run from the top to the bottom of the picture,
+    ;; the bright end at the top (the viewer lays a falling particle's top edge along its fall). Leave a value empty
+    ;; for the viewer's own particle picture.
+    ; texture_rain = "980eb98e-4aba-449f-bbcf-039394c7f5dd"
+
+    ;# {texture_snow} {enabled:true} {Picture on each particle of snow?} {} 2ce3257b-3dbe-463c-87f4-e6d446c9f4f9
+    ; texture_snow = "2ce3257b-3dbe-463c-87f4-e6d446c9f4f9"
 
     ;# {precipitation_max_particles} {enabled:true} {Most falling particles one avatar's viewer keeps alive?} {} 2500
     ;; The most particles one avatar's viewer is asked to keep alive at once (0 to 4096; 0 shows none). The fall covers
-    ;; about 30 m round the avatar. A thunderstorm keeps the whole count alive, rain about half of it and snow almost
-    ;; all of it. A viewer has one count for everything it draws (Firestorm's "Max. particle count", 4096 by default,
+    ;; about 30 m round the avatar. A thunderstorm keeps about 40% of the count alive, rain about 20% and snow about
+    ;; 18%. A viewer has one count for everything it draws (Firestorm's "Max. particle count", 4096 by default,
     ;; at most 8192) and thins new particles once that is 90% used, so keep this well under the viewer's setting; a
     ;; lower value thins the fall.
     ; precipitation_max_particles = 2500

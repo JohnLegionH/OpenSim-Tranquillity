@@ -23,6 +23,7 @@ each text.
 | --- | --- | --- |
 | Aurora-Sim | BSD | `Aurora-Sim.txt` |
 | Weather preset sounds (Freesound) | CC0 1.0 | `WeatherSounds.txt` |
+| Weather rain and snow sheet textures (drawn by tools/make-weather-textures.py) | Mozilla Public License 2.0 | `WeatherTextures.txt` |
 | BclExtras | Microsoft Public License | `BclExtras.txt` |
 | Bullet physics | zlib | `BulletLicense.txt` |
 | Bullet for XNA (ModifiedBulletX) | zlib | `Bullet for Xna (ModifiedBulletX).txt` |

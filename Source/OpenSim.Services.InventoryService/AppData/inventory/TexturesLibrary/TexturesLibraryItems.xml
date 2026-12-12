@@ -593,4 +593,22 @@
     <Key Name="assetType" Value="0" />
     <Key Name="inventoryType" Value="0" />
   </Section>
+  <Section Name="Weather rain sheet">
+    <Key Name="inventoryID" Value="c2bf2d9d-547b-4e63-bef3-d8f4c314be51" />
+    <Key Name="assetID" Value="980eb98e-4aba-449f-bbcf-039394c7f5dd" />
+    <Key Name="folderID" Value="00000112-000f-0000-0000-000100bba001"/>
+    <Key Name="description" Value="Weather rain sheet" />
+    <Key Name="name" Value="Weather rain sheet" />
+    <Key Name="assetType" Value="0" />
+    <Key Name="inventoryType" Value="0" />
+  </Section>
+  <Section Name="Weather snow sheet">
+    <Key Name="inventoryID" Value="7bb5477f-7a0a-4f6f-89f1-88bd775f9d5d" />
+    <Key Name="assetID" Value="2ce3257b-3dbe-463c-87f4-e6d446c9f4f9" />
+    <Key Name="folderID" Value="00000112-000f-0000-0000-000100bba001"/>
+    <Key Name="description" Value="Weather snow sheet" />
+    <Key Name="name" Value="Weather snow sheet" />
+    <Key Name="assetType" Value="0" />
+    <Key Name="inventoryType" Value="0" />
+  </Section>
 </Nini>
