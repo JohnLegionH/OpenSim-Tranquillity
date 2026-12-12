@@ -113,7 +113,7 @@ public class WeatherFallTests : OpenSimTestCase
         Preset(name);
 
         Primitive.ParticleSystem system = Particles(presence);
-        Assert.Equal(Primitive.ParticleSystem.SourcePattern.AngleCone, system.Pattern);
+        Assert.Equal(Primitive.ParticleSystem.SourcePattern.Explode, system.Pattern);
         Assert.True(system.PartAcceleration.Z < 0f, "it falls");
         Assert.True(system.BurstRadius > 5f, "it starts above the avatar, not at it");
         Assert.True(Alive(system) > 20, "something to see");
@@ -282,12 +282,28 @@ public class WeatherFallTests : OpenSimTestCase
     }
 
     [Fact]
-    public void TheDefaultCap_IsFourHundred()
+    public void TheDefaultCap_IsTwoThousandFiveHundred()
     {
         ScenePresence presence = Start();
         Preset("thunderstorm");
 
-        Assert.InRange(Alive(Particles(presence)), 100, 400 * 1.1);
+        Assert.InRange(Alive(Particles(presence)), 2000, 2500 * 1.01);
+    }
+
+    [Theory]
+    [InlineData(2500)]
+    [InlineData(1000)]
+    [InlineData(400)]
+    public void Thunderstorm_FallsHeavierThanRain_AtEveryCap(int cap)
+    {
+        ScenePresence presence = Start(c => c.Set("precipitation_max_particles", cap.ToString()));
+        Preset("rain");
+        Primitive.ParticleSystem rain = Particles(presence);
+
+        Preset("thunderstorm");
+        Primitive.ParticleSystem storm = Particles(presence);
+
+        Assert.True(Alive(storm) > Alive(rain) * 1.5, $"cap {cap}: storm {Alive(storm)} rain {Alive(rain)}");
     }
 
     [Fact]
@@ -377,9 +393,12 @@ public class WeatherFallTests : OpenSimTestCase
     /// </summary>
     private static double LowestPoint(Primitive.ParticleSystem system, uint flags, out double highestStart)
     {
-        highestStart = system.BurstRadius * Math.Cos(system.InnerAngle);
+        // A cone starts on a cap of a sphere; a sphere starts as high as its radius, and a particle sent upwards
+        // starts with the burst speed at most.
+        bool sphere = system.Pattern == Primitive.ParticleSystem.SourcePattern.Explode;
+        highestStart = sphere ? system.BurstRadius : system.BurstRadius * Math.Cos(system.InnerAngle);
         bool wind = (flags & Wind) != 0;
-        double z = highestStart, speed = 0;
+        double z = highestStart, speed = sphere ? system.BurstSpeedMax : 0;
         for (int step = 0; step < (int)Math.Floor(system.PartMaxAge / ViewerStep); step++)
         {
             z += speed * ViewerStep;
@@ -389,6 +408,12 @@ public class WeatherFallTests : OpenSimTestCase
     }
 
     [Theory]
+    [InlineData("rain", 2500)]
+    [InlineData("thunderstorm", 2500)]
+    [InlineData("snow", 2500)]
+    [InlineData("rain", 4096)]
+    [InlineData("thunderstorm", 4096)]
+    [InlineData("snow", 4096)]
     [InlineData("rain", 400)]
     [InlineData("thunderstorm", 400)]
     [InlineData("snow", 400)]
@@ -430,13 +455,13 @@ public class WeatherFallTests : OpenSimTestCase
         Assert.InRange(system.BurstRadius, 0f, 50f);
         Assert.True(system.BurstRate >= 0.01f);
         Assert.True(bytes.Length <= 255);
-        Assert.InRange(Alive(system), 1, 400 * 1.01); // the default cap of one avatar
+        Assert.InRange(Alive(system), 1, 2500 * 1.01); // the default cap of one avatar
     }
 
     [Theory]
     [InlineData("rain")]
     [InlineData("thunderstorm")]
-    public void RainStreaks_AreLongThickBrightAndLitUnderADarkSky(string name)
+    public void RainStreaks_AreThinLongGreyWhiteAndHalfTransparent(string name)
     {
         ScenePresence presence = Start();
 
@@ -445,11 +470,150 @@ public class WeatherFallTests : OpenSimTestCase
         Primitive.ParticleSystem system = Particles(presence);
         uint flags = Flags(presence);
         Assert.True((flags & FollowVelocity) != 0, $"flags {flags}"); // aligned with the fall
-        Assert.True((flags & Emissive) != 0, $"flags {flags}");       // not lit by the sky, so not dark under it
-        Assert.True(system.PartStartScaleY >= 1.0f, $"length {system.PartStartScaleY}");
-        Assert.True(system.PartStartScaleX >= 0.06f, $"width {system.PartStartScaleX}");
-        Assert.True(system.PartStartColor.A >= 0.75f, $"alpha {system.PartStartColor.A}");
-        Assert.True(system.PartStartColor.R >= 0.75f && system.PartStartColor.G >= 0.75f && system.PartStartColor.B >= 0.85f);
+        Assert.True((flags & Emissive) == 0, $"flags {flags}");       // lit by the sky like anything else
+        Assert.True(system.PartStartScaleY >= 1.5f, $"length {system.PartStartScaleY}");
+        Assert.True(system.PartStartScaleX <= 0.05f, $"width {system.PartStartScaleX}");
+        Assert.InRange(system.PartStartColor.A, 0.4f, 0.6f);
+        Color4 c = system.PartStartColor;
+        float spread = Math.Max(c.R, Math.Max(c.G, c.B)) - Math.Min(c.R, Math.Min(c.G, c.B));
+        Assert.True(c.R >= 0.7f && c.G >= 0.7f && c.B >= 0.7f && spread <= 0.1f, $"colour {c}");
+    }
+
+    [Theory]
+    [InlineData("rain", 2f)]
+    [InlineData("thunderstorm", 2f)]
+    [InlineData("snow", 0.25f)]
+    public void EachParticle_IsSentASlightlyDifferentWay(string name, float atLeast)
+    {
+        ScenePresence presence = Start();
+
+        Preset(name);
+
+        // The viewer gives a burst particle a speed between these two along its own direction from the avatar.
+        Primitive.ParticleSystem system = Particles(presence);
+        Assert.Equal(0f, system.BurstSpeedMin);
+        Assert.True(system.BurstSpeedMax >= atLeast, $"{system.BurstSpeedMax}");
+        Assert.True(system.BurstSpeedMax <= 5f, "a little, not a fountain");
+    }
+
+    private static readonly double[] RingEdges = [0, 5, 10, 15, 20, 25, 30];
+
+    /// <summary>
+    /// Where the particles of a system reach the ground, as the viewer places them (LLViewerPartSourceScript::update:
+    /// a random direction from the source, a start BurstRadius along it, a speed between the two limits along it) and
+    /// the fall carries them, without wind. Counts per square metre in rings round the avatar, and the farthest landing.
+    /// </summary>
+    private static double[] LandingDensity(Primitive.ParticleSystem system, out double farthest)
+    {
+        const int samples = 400_000;
+        var random = new Random(7);
+        double[] counts = new double[RingEdges.Length - 1];
+        farthest = 0;
+        double a = system.PartAcceleration.Z;
+        for (int i = 0; i < samples; i++)
+        {
+            double dx, dy, dz;
+            if (system.Pattern == Primitive.ParticleSystem.SourcePattern.Explode)
+            {
+                double mvs;
+                do
+                {
+                    dx = random.NextDouble() * 2 - 1;
+                    dy = random.NextDouble() * 2 - 1;
+                    dz = random.NextDouble() * 2 - 1;
+                    mvs = dx * dx + dy * dy + dz * dz;
+                }
+                while (mvs > 1 || mvs < 0.01);
+                double mag = Math.Sqrt(mvs);
+                dx /= mag; dy /= mag; dz /= mag;
+            }
+            else
+            {
+                double theta = system.InnerAngle + random.NextDouble() * (system.OuterAngle - system.InnerAngle);
+                double azimuth = random.NextDouble() * 2 * Math.PI;
+                dx = Math.Sin(theta) * Math.Cos(azimuth);
+                dy = Math.Sin(theta) * Math.Sin(azimuth);
+                dz = Math.Cos(theta);
+            }
+
+            double speed = system.BurstSpeedMin + random.NextDouble() * (system.BurstSpeedMax - system.BurstSpeedMin);
+            double z0 = system.BurstRadius * dz, vz = speed * dz;
+            double above = z0 + FeetBelow;
+            if (above < 0)
+                continue; // starts below the ground
+            double t = (-vz - Math.Sqrt(vz * vz - 2 * a * above)) / a;
+            if (t > system.PartMaxAge)
+                continue; // dies in the air
+            double r = (system.BurstRadius + speed * t) * Math.Sqrt(dx * dx + dy * dy);
+            farthest = Math.Max(farthest, r);
+            for (int ring = 0; ring < counts.Length; ring++)
+            {
+                if (r >= RingEdges[ring] && r < RingEdges[ring + 1])
+                    counts[ring]++;
+            }
+        }
+        for (int ring = 0; ring < counts.Length; ring++)
+            counts[ring] /= Math.PI * (RingEdges[ring + 1] * RingEdges[ring + 1] - RingEdges[ring] * RingEdges[ring]);
+        return counts;
+    }
+
+    [Theory]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    [InlineData("snow")]
+    public void TheFall_ReachesAboutThirtyMetres_AndIsEvenFromTheAvatarOut(string name)
+    {
+        ScenePresence presence = Start();
+
+        Preset(name);
+
+        double[] density = LandingDensity(Particles(presence), out double farthest);
+        Assert.True(farthest >= 30, $"{name}: farthest landing {farthest:F1} m");
+        Assert.True(farthest <= 50, $"{name}: farthest landing {farthest:F1} m");
+        double most = density.Max(), least = density.Min();
+        Assert.True(least > 0 && most / least <= 2.0,
+            $"{name}: per square metre by 5 m ring {string.Join(", ", density.Select(d => d.ToString("G3")))}");
+    }
+
+    [Fact]
+    public void AGust_ChangesTheLeanOnly_SoTheViewerKeepsTheFallAndTheSound()
+    {
+        ScenePresence presence = Start(wind: new Vector3(0f, 0f, 0f));
+        Preset("rain");
+        Primitive.ParticleSystem calm = Particles(presence);
+        UUID loop = presence.OwnViewerLoopSound;
+        int sent = Client(presence).FullUpdates.Count;
+
+        _wind!.Wind = new Vector3(5f, 3f, 0f);
+        for (int i = 0; i < 20; i++)
+            Frame();
+
+        Primitive.ParticleSystem gust = Particles(presence);
+        Assert.True(Client(presence).FullUpdates.Count > sent, "the new lean is sent");
+        Assert.True(gust.PartAcceleration.X > calm.PartAcceleration.X + 0.5f);
+        Assert.True(gust.PartAcceleration.Y > calm.PartAcceleration.Y + 0.3f);
+        // The viewer keeps the live particles of a source whose age is unchanged (LLViewerPartSourceScript::unpackPSS
+        // starts the source again only when the age changes), so nothing else may differ.
+        Assert.Equal(calm.PartMaxAge, gust.PartMaxAge);
+        Assert.Equal(calm.BurstRate, gust.BurstRate);
+        Assert.Equal(calm.BurstPartCount, gust.BurstPartCount);
+        Assert.Equal(calm.BurstRadius, gust.BurstRadius);
+        Assert.Equal(calm.PartAcceleration.Z, gust.PartAcceleration.Z);
+        Assert.Equal(loop, presence.OwnViewerLoopSound);
+    }
+
+    [Fact]
+    public void AGentleWaver_SendsNothing()
+    {
+        ScenePresence presence = Start(wind: new Vector3(5f, 0f, 0f));
+        Preset("rain");
+        int sent = Client(presence).FullUpdates.Count;
+
+        _wind!.Wind = new Vector3(5.2f, 0.1f, 0f);
+        for (int i = 0; i < 20; i++)
+            Frame();
+
+        Assert.Equal(sent, Client(presence).FullUpdates.Count);
     }
 
     [Fact]
