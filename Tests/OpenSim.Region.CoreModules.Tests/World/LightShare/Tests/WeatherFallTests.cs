@@ -208,7 +208,7 @@ public class WeatherFallTests : OpenSimTestCase
         // A batch every eighth of a second showed as flat waves. Now a small burst at the shortest interval the viewer
         // allows (it refuses bursts closer than 0.01 s; the block counts in 1/256 s), or less often for a thin fall.
         Primitive.ParticleSystem system = Particles(presence);
-        Assert.True(system.BurstPartCount >= 1 && system.BurstPartCount <= 16, $"{name}: {system.BurstPartCount} per burst");
+        Assert.True(system.BurstPartCount >= 1 && system.BurstPartCount <= 32, $"{name}: {system.BurstPartCount} per burst");
         Assert.True(system.BurstRate <= 1f / 32f, $"{name}: a burst every {system.BurstRate} s");
     }
 
@@ -368,21 +368,21 @@ public class WeatherFallTests : OpenSimTestCase
             Frame();
         double gust = Slant(Particles(presence));
 
-        Assert.InRange(lull, 0.2, 0.6);
-        Assert.InRange(gust, lull + 0.2, 1.0001); // 45 degrees at the most, however hard it blows
+        Assert.InRange(lull, 0.03, 0.1);
+        Assert.InRange(gust, lull + 0.03, 0.1001); // the most the landings can lean and stay centred on the avatar
         Assert.True(Particles(presence).PartAcceleration.X > 0f, "downwind");
     }
 
     [Fact]
     public void ARainAndAStorm_InTheSameWind_LeanByTheStormsStrongerAmount()
     {
-        ScenePresence presence = Start(wind: new Vector3(10f, 0f, 0f));
+        ScenePresence presence = Start(wind: new Vector3(14f, 0f, 0f));
         Preset("rain");
         double rain = Slant(Particles(presence));
         Preset("thunderstorm");
         double storm = Slant(Particles(presence));
 
-        Assert.True(storm > rain * 2, $"rain {rain} storm {storm}");
+        Assert.True(storm > rain * 1.3, $"rain {rain} storm {storm}");
     }
 
     [Fact]
@@ -390,7 +390,7 @@ public class WeatherFallTests : OpenSimTestCase
     {
         ScenePresence presence = Start(wind: new Vector3(2f, 0f, 0f));
         Preset("snow");
-        Assert.InRange(Slant(Particles(presence)), 0.02, 0.2);
+        Assert.InRange(Slant(Particles(presence)), 0.01, 0.04);
 
         _wind!.Wind = new Vector3(0f, -25f, 0f);
         for (int i = 0; i < 20; i++)
@@ -398,7 +398,7 @@ public class WeatherFallTests : OpenSimTestCase
 
         Primitive.ParticleSystem snow = Particles(presence);
         Assert.True(snow.PartAcceleration.Y < 0f, "downwind");
-        Assert.InRange(Slant(snow), 0.2, 0.36);
+        Assert.InRange(Slant(snow), 0.025, 0.036);
     }
 
     [Fact]
@@ -691,18 +691,17 @@ public class WeatherFallTests : OpenSimTestCase
         Assert.Equal(0f, system.BurstSpeedMax);
     }
 
-    private static readonly double[] RingEdges = [0, 5, 10, 15.5];
-
     /// <summary>
     /// Where the particles of a system reach the ground, as the viewer places them (LLViewerPartSourceScript::update:
     /// a direction between the cone's two angles, a start BurstRadius along it, a speed between the two limits along it) and
     /// the fall carries them, without wind. The share of the landings in each 5 m ring round the avatar, and the farthest.
     /// </summary>
-    private static double[] LandingShares(Primitive.ParticleSystem system, out double farthest)
+    private static double[] LandingShares(Primitive.ParticleSystem system, out double farthest, double[]? edges = null)
     {
+        edges ??= [0, 5, 10, 15.5];
         const int samples = 400_000;
         var random = new Random(7);
-        double[] counts = new double[RingEdges.Length - 1];
+        double[] counts = new double[edges.Length - 1];
         farthest = 0;
         double a = system.PartAcceleration.Z;
         int landed = 0;
@@ -726,7 +725,7 @@ public class WeatherFallTests : OpenSimTestCase
             landed++;
             for (int ring = 0; ring < counts.Length; ring++)
             {
-                if (r >= RingEdges[ring] && r < RingEdges[ring + 1])
+                if (r >= edges[ring] && r < edges[ring + 1])
                     counts[ring]++;
             }
         }
@@ -735,23 +734,225 @@ public class WeatherFallTests : OpenSimTestCase
         return counts;
     }
 
+    /// <summary>The reach of each preset along the ground, as the particles land with no wind (metres): a little under the start radius.</summary>
+    private static (double Low, double High) Reach(string name) => name == "snow" ? (10.0, 11.5) : (13.5, 15.5);
+
     [Theory]
     [InlineData("rain")]
     [InlineData("thunderstorm")]
     [InlineData("snow")]
-    public void TheParticles_ComeDownAtEveryDistanceOutToAboutFifteenMetres_CloseOnesIncluded(string name)
+    public void TheParticles_ComeDownAtEveryDistanceOutToTheReach_CloseOnesIncluded(string name)
     {
         ScenePresence presence = Start();
 
         Preset(name);
 
-        // Every metre of distance from the avatar gets about the same number of landings, 5 m ring by 5 m ring.
-        double[] share = LandingShares(Particles(presence), out double farthest);
-        Assert.InRange(farthest, 14, 16.5);
-        Assert.True(Particles(presence).BurstRadius * Math.Cos(Particles(presence).OuterAngle) > 10,
-            "every particle starts well above the avatar, so none is spent below the ground");
-        Assert.True(share.Min() >= 0.28 && share.Max() <= 0.40,
-            $"{name}: share of landings by 5 m ring {string.Join(", ", share.Select(d => d.ToString("G3")))}");
+        // Reach is distance along the ground. Every third of it gets landings, and the thinning outwards is only that of
+        // a ring's growing area: the outermost third is at least an eighth as thick, per square metre, as the innermost.
+        Primitive.ParticleSystem system = Particles(presence);
+        (double low, double high) = Reach(name);
+        double[] edges = [0, high / 3, 2 * high / 3, high + 0.5];
+        double[] share = LandingShares(system, out double farthest, edges);
+        Assert.InRange(farthest, low, high);
+        Assert.True(share.Min() >= 0.15, $"{name}: share of landings by third of the reach {string.Join(", ", share.Select(d => d.ToString("G3")))}");
+        double innerDensity = share[0] / (edges[1] * edges[1]);
+        double outerDensity = share[2] / (edges[3] * edges[3] - edges[2] * edges[2]);
+        Assert.True(outerDensity >= innerDensity / 8, $"{name}: per square metre {innerDensity:G3} inside, {outerDensity:G3} outside");
+    }
+
+    [Theory]
+    [InlineData("rain", 13.5, 17.0, 0.85)]
+    [InlineData("thunderstorm", 13.5, 17.0, 0.85)]
+    [InlineData("snow", 19.0, 21.5, 0.5)] // the cap holds snow to about 10.7 m at the density that was liked
+    public void TheFall_IsWideNotTall_StartingOnlyAsHighAsItNeeds(string name, double lowest, double highest, double wide)
+    {
+        ScenePresence presence = Start();
+
+        Preset(name);
+
+        // The tallest start above the ground, and the reach along it: the fall reaches about as far as it starts high, not
+        // a half or a third of that as a cone of a narrow angle does.
+        Primitive.ParticleSystem system = Particles(presence);
+        double tallest = system.BurstRadius * Math.Cos(system.InnerAngle) + FeetBelow;
+        LandingShares(system, out double farthest);
+        Assert.InRange(tallest, lowest, highest);
+        Assert.True(farthest >= wide * tallest - 1, $"{name}: starts {tallest:F1} m up, reaches {farthest:F1} m");
+    }
+
+    [Fact]
+    public void TheSnow_KeepsTheDensityOfATenMetreFall_WithinTheCap()
+    {
+        ScenePresence presence = Start();
+
+        Preset("snow");
+
+        // A fall of about 2460 flakes over a reach of 9.9 m has 8 flakes per square metre of ground and reads as snow. The
+        // cap gives the most reach that keeps that density, so a wider fall would be thinner.
+        Primitive.ParticleSystem system = Particles(presence);
+        LandingShares(system, out double farthest);
+        double density = Alive(system) / (Math.PI * farthest * farthest);
+        Assert.True(Alive(system) <= 3000 * 1.001);
+        Assert.True(density >= 8.0, $"{Alive(system):F0} alive over {farthest:F1} m: {density:F1} per square metre");
+        Assert.True(farthest >= 10.0, $"reach {farthest:F1}");
+    }
+
+    /// <summary>
+    /// Where the particles of a system come down on the ground as the wind carries them (a start at rest, so the sideways
+    /// acceleration moves a particle by half of it over the fall time), measured along the direction of the lean: how far
+    /// the farthest landing is downwind and upwind, and the mean landing position along it. The side is picked evenly round.
+    /// </summary>
+    private static void Landings(Primitive.ParticleSystem system, out double downwind, out double upwind, out double mean)
+    {
+        double ax = system.PartAcceleration.X, ay = system.PartAcceleration.Y, a = system.PartAcceleration.Z;
+        double size = Math.Sqrt(ax * ax + ay * ay);
+        const int steps = 2000;
+        downwind = upwind = 0;
+        double sum = 0;
+        for (int i = 0; i <= steps; i++)
+        {
+            double theta = system.InnerAngle + (system.OuterAngle - system.InnerAngle) * i / steps;
+            double above = system.BurstRadius * Math.Cos(theta) + FeetBelow;
+            double t2 = -2 * above / a; // the fall time squared
+            double sideways = 0.5 * size * t2;
+            double out_ = system.BurstRadius * Math.Sin(theta);
+            downwind = Math.Max(downwind, out_ + sideways);
+            upwind = Math.Max(upwind, out_ - sideways);
+            sum += sideways;
+        }
+        mean = sum / (steps + 1); // the start pattern is round, so the carry is all that moves the middle
+    }
+
+    [Theory]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    [InlineData("snow")]
+    public void TheLandings_AreCentredOnTheAvatar_InAnyWind(string name)
+    {
+        ScenePresence presence = Start(wind: Vector3.Zero);
+        Preset(name);
+
+        // Calm, 6 m/s, and 14 m/s gusting, from the four directions. The source sits on the avatar and its start pattern is
+        // round, so the lean's carry is the only thing that moves the landings: the ground covered upwind and downwind
+        // may differ by 2 m at most, and the middle of the landings by 1.6 m.
+        var winds = new List<Vector3> { Vector3.Zero };
+        foreach ((float x, float y) in new[] { (1f, 0f), (-1f, 0f), (0f, 1f), (0f, -1f) })
+        {
+            winds.Add(new Vector3(6f * x, 6f * y, 0f));
+            winds.Add(new Vector3(14f * x, 14f * y, 0f));
+            winds.Add(new Vector3(9f * x, 9f * y, 0f)); // the lull after the gust
+            winds.Add(new Vector3(14f * x, 14f * y, 0f));
+        }
+        var report = new List<string>();
+        foreach (Vector3 wind in winds)
+        {
+            _wind!.Wind = wind;
+            for (int i = 0; i < 20; i++)
+                Frame();
+            Primitive.ParticleSystem system = Particles(presence);
+            Landings(system, out double down, out double up, out double mean);
+            report.Add($"wind {wind.X:F0},{wind.Y:F0}: downwind {down:F1} upwind {up:F1} mean {mean:F1} slant {Slant(system):F3}");
+            Assert.True(Math.Abs(down - up) <= 2.0, $"{name} {report[^1]}");
+            Assert.True(Math.Abs(mean) <= 1.6, $"{name} {report[^1]}");
+        }
+    }
+
+    [Theory]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    [InlineData("snow")]
+    public void TheStreaks_StillSlantWithTheWind_AndAStrongerWindSlantsMore(string name)
+    {
+        ScenePresence presence = Start(wind: new Vector3(1f, 0f, 0f));
+        Preset(name);
+        double light = Slant(Particles(presence));
+
+        _wind!.Wind = new Vector3(20f, 0f, 0f);
+        for (int i = 0; i < 20; i++)
+            Frame();
+        Primitive.ParticleSystem strong = Particles(presence);
+
+        Assert.True(strong.PartAcceleration.X > 0f, "downwind");
+        Assert.True(Slant(strong) > light, $"{name}: light {light:F3} strong {Slant(strong):F3}");
+        Assert.True(Slant(strong) >= 0.03, $"{name}: slant {Slant(strong):F3}");
+    }
+
+    /// <summary>The speed the server gives a walking avatar (ScenePresence.AgentControlNormalVel, m/s), taken as the walking speed.</summary>
+    private const double WalkSpeed = ScenePresence.AgentControlNormalVel;
+    private const double RunSpeed = 5.1;
+    private const double Around = 4.0;
+    private const double BandHeight = 4.0;
+
+    /// <summary>
+    /// How many particles of a system are in the air within <paramref name="around"/> m (sideways) of an avatar walking at
+    /// <paramref name="speed"/> in a direction, in each band of height above the ground, once the fall has settled:
+    /// each particle was released <c>age</c> ago (picked evenly over its life) where the avatar then was, and has fallen
+    /// and been carried since, from rest (as the viewer simulates them, and as the avatar's own sources do).
+    /// </summary>
+    private static double[] InTheAirAround(Primitive.ParticleSystem system, double speed, double dirX, double dirY, int bands = 4)
+    {
+        const int samples = 400_000;
+        var random = new Random(5);
+        var counts = new double[bands];
+        double g = -system.PartAcceleration.Z;
+        for (int i = 0; i < samples; i++)
+        {
+            double theta = system.InnerAngle + random.NextDouble() * (system.OuterAngle - system.InnerAngle);
+            double azimuth = random.NextDouble() * 2 * Math.PI;
+            double life = random.NextDouble() * system.PartMaxAge;
+            double x = system.BurstRadius * Math.Sin(theta) * Math.Cos(azimuth) + 0.5 * system.PartAcceleration.X * life * life - speed * dirX * life;
+            double y = system.BurstRadius * Math.Sin(theta) * Math.Sin(azimuth) + 0.5 * system.PartAcceleration.Y * life * life - speed * dirY * life;
+            double height = system.BurstRadius * Math.Cos(theta) - 0.5 * g * life * life + FeetBelow;
+            if (height < 0 || x * x + y * y > Around * Around)
+                continue;
+            int band = (int)(height / BandHeight);
+            if (band < bands)
+                counts[band]++;
+        }
+        double alive = Alive(system);
+        for (int band = 0; band < bands; band++)
+            counts[band] *= alive / samples;
+        return counts;
+    }
+
+    [Theory]
+    [InlineData("rain", 0f)]
+    [InlineData("thunderstorm", 0f)]
+    [InlineData("snow", 0f)]
+    [InlineData("rain", 6f)]
+    [InlineData("thunderstorm", 6f)]
+    [InlineData("snow", 6f)]
+    public void AWalkingAvatar_StaysInsideTheFall_WithParticlesAroundItAtEveryHeight(string name, float windSpeed)
+    {
+        ScenePresence presence = Start(wind: new Vector3(windSpeed, 0f, 0f));
+        Preset(name);
+
+        // An avatar walking at the server's normal speed, in each of four directions, has at least 8 particles in the air
+        // within 4 m of it in every 4 m of height up to 16 m; running (5.1 m/s) it still has 3. Standing, there are 40 or more.
+        Primitive.ParticleSystem system = Particles(presence);
+        foreach ((double dx, double dy) in new[] { (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0) })
+        {
+            double[] walking = InTheAirAround(system, WalkSpeed, dx, dy);
+            double[] running = InTheAirAround(system, RunSpeed, dx, dy);
+            Assert.True(walking.Min() >= 8, $"{name} wind {windSpeed}: walking ({dx},{dy}) {string.Join(", ", walking.Select(d => d.ToString("F1")))}");
+            Assert.True(running.Min() >= 3, $"{name} wind {windSpeed}: running ({dx},{dy}) {string.Join(", ", running.Select(d => d.ToString("F1")))}");
+        }
+    }
+
+    [Theory]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    [InlineData("snow")]
+    public void TheHighestParticle_ReachesTheGroundWithinThreeSeconds(string name)
+    {
+        ScenePresence presence = Start();
+
+        Preset(name);
+
+        // The sooner a particle lands, the less far behind a walking avatar the fall's middle is left.
+        Primitive.ParticleSystem system = Particles(presence);
+        double above = system.BurstRadius * Math.Cos(system.InnerAngle) + FeetBelow;
+        double seconds = Math.Sqrt(2 * above / -system.PartAcceleration.Z);
+        Assert.True(seconds <= 3.0, $"{name}: {seconds:F2} s");
     }
 
     [Fact]
@@ -769,8 +970,8 @@ public class WeatherFallTests : OpenSimTestCase
 
         Primitive.ParticleSystem gust = Particles(presence);
         Assert.True(Client(presence).FullUpdates.Count > sent, "the new lean is sent");
-        Assert.True(gust.PartAcceleration.X > calm.PartAcceleration.X + 0.5f);
-        Assert.True(gust.PartAcceleration.Y > calm.PartAcceleration.Y + 0.3f);
+        Assert.True(gust.PartAcceleration.X > calm.PartAcceleration.X + 0.2f);
+        Assert.True(gust.PartAcceleration.Y > calm.PartAcceleration.Y + 0.1f);
         // The viewer keeps the live particles of a source whose age is unchanged (LLViewerPartSourceScript::unpackPSS
         // starts the source again only when the age changes), so nothing else may differ.
         Assert.Equal(calm.PartMaxAge, gust.PartMaxAge);
@@ -807,7 +1008,7 @@ public class WeatherFallTests : OpenSimTestCase
         Primitive.ParticleSystem system = Particles(presence);
         Assert.True((Flags(presence) & Emissive) != 0);
         Assert.True(system.PartEndColor.A >= 0.85f, $"alpha {system.PartEndColor.A}");
-        Assert.True(-system.PartAcceleration.Z < -rain.PartAcceleration.Z / 10, "snow falls slowly");
+        Assert.True(-system.PartAcceleration.Z < -rain.PartAcceleration.Z, "snow falls more slowly than rain");
     }
 
     private static string AppData()

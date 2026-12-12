@@ -59,11 +59,26 @@ internal sealed class WeatherFallSettings
 /// </para>
 /// <para>
 /// The source is a cone above the avatar (the viewer picks the angle evenly between the two, and the side evenly round,
-/// LLViewerPartSourceScript::update): particles start at <c>Radius</c> from the avatar, up to 0.625 rad from straight
-/// up, and fall by acceleration with no start speed. They land at every distance from the avatar out to about 15 m, an
-/// even number to each metre of distance, and are not stopped by a roof, as no viewer particle is. The age is the
-/// shortest that carries the highest start to more than a metre below the feet, so little of a particle's life is
-/// spent under the ground, where it still counts against the viewer's limit.
+/// LLViewerPartSourceScript::update): particles start at <c>Radius</c> from the avatar, up to <c>Cone</c> from straight
+/// up, and fall by acceleration with no start speed. The cone is wide, so the fall reaches about as far along the ground
+/// as its highest start is high (about 14.5 m for rain from 16 m, about 10.7 m for snow from 20 m), and landings come
+/// down at every distance out to that, thinning outwards only as a ring's area grows. Particles are not stopped by a
+/// roof, as no viewer particle is. The age is the shortest that carries the highest start to more than a metre below
+/// the feet, so little of a particle's life is spent under the ground, where it still counts against the viewer's limit.
+/// </para>
+/// <para>
+/// Centred on the avatar: a particle that starts at rest and leans is carried sideways by the lean times the height it
+/// falls, and the source sits on the avatar so the start pattern cannot be moved against the wind. So the lean is kept
+/// small (see <c>MaxSlant</c> of each profile): the farthest landings upwind and downwind then differ by less than 2 m
+/// and the middle of the landings is within about 1.6 m of the avatar. The streaks still slant with the wind, by a few
+/// degrees; what is given up is the strong lean a thunderstorm had.
+/// </para>
+/// <para>
+/// Keeping up with an avatar that walks: the fall is released where the avatar is when each particle starts, so the
+/// middle of what reaches the ground is behind a walker by the speed times the fall time. The fall times are short
+/// (about 2 s for rain, 1.7 s for a thunderstorm, 2.6 s for snow from its highest start) and the patch wide enough that a
+/// walker at the server's normal speed has particles around it at every height. A runner is left with fewer, and an
+/// avatar in flight outruns the fall; the source sends only what is relative to the avatar's position when released.
 /// </para>
 /// <para>
 /// The particles are released at the shortest interval the viewer allows, a few at a time, never in batches. One wind
@@ -103,13 +118,17 @@ internal sealed class WeatherFall
     // 1.2 m below its position), which WeatherFallTests checks.
     //
     // Rain: thin light grey-white streaks, lit by the sky, a slight lean. A thunderstorm keeps about three quarters more
-    // alive, falls faster, has longer and darker streaks, and leans a lot and with the gusts. Snow: flakes large enough
-    // to see across a street, falling slowly, nearly straight down.
-    private const float StartRadius = 26f; // reaches about 15 m: 26 * sin(0.625)
-    private const float StartCone = 0.625f;
-    private static readonly Profile Rain = new(0.55f, -8f, 0.12f, 0.3f, 0.0625f, 0.875f, new Vector3(0.92f, 0.94f, 0.97f), 0.65f, StartRadius, StartCone, FollowVelocity);
-    private static readonly Profile Storm = new(1f, -12f, 0.5f, 1f, 0.0625f, 1.125f, new Vector3(0.88f, 0.9f, 0.94f), 0.65f, StartRadius, StartCone, FollowVelocity);
-    private static readonly Profile Snow = new(0.8f, -0.125f, 0.006f, 0.3f, 0.1875f, 0.1875f, new Vector3(1f, 1f, 1f), 0.9f, StartRadius, StartCone, Emissive);
+    // alive, falls faster, has longer and darker streaks, and leans a little more. Snow: flakes large enough to see across
+    // a street, nearly straight down, falling more slowly than rain but fast enough for a walker to keep up with.
+    //
+    // Rain and thunderstorm start up to 16 m above the ground (radius 15 plus the avatar's height above its feet) in a
+    // cone of 1.3125 rad, and land out to 15 * sin(1.3125) = 14.5 m. Snow starts up to 20 m up in a cone of 0.59375 rad
+    // and lands out to 10.7 m: with its whole 3000 alive that is 8.3 flakes per square metre of ground, the density of
+    // a fall of 2460 over 9.9 m, and a wider reach would be thinner under the same cap. A snow that falls that quickly
+    // (6 m/s^2 from rest) takes 2.6 s to land; a slower one is left far behind by a walker.
+    private static readonly Profile Rain = new(0.55f, -8f, 0.05f, 0.0625f, 0.0625f, 0.875f, new Vector3(0.92f, 0.94f, 0.97f), 0.65f, 15f, 1.3125f, FollowVelocity);
+    private static readonly Profile Storm = new(1f, -12f, 0.1f, 0.1f, 0.0625f, 1.125f, new Vector3(0.88f, 0.9f, 0.94f), 0.65f, 15f, 1.3125f, FollowVelocity);
+    private static readonly Profile Snow = new(1f, -6f, 0.06f, 0.03125f, 0.1875f, 0.1875f, new Vector3(1f, 1f, 1f), 0.9f, 19f, 0.59375f, Emissive);
 
     /// <summary>
     /// The viewer refuses a burst interval under 0.01 s (LLPartSysData in llpartdata.cpp) and the block counts it in 1/256 s,
@@ -316,7 +335,7 @@ internal sealed class WeatherFall
 
     /// <summary>
     /// The sideways acceleration for a wind: the wind's horizontal vector times the profile's lean, kept to the profile's
-    /// greatest slant, and rounded to a step of about 1/32 of the fall (under 2 degrees of lean), so a wind that wavers
+    /// greatest slant, and rounded to a step of 1/64 of the fall (under 1 degree of lean), so a wind that wavers
     /// sends nothing and a gust sends only the new lean: the viewer keeps the live particles of a source whose age is
     /// unchanged and gives the next ones the new lean.
     /// </summary>
@@ -330,7 +349,7 @@ internal sealed class WeatherFall
             x *= most / size;
             y *= most / size;
         }
-        float step = MathF.Max(MathF.Abs(profile.Fall) / 32f, 1f / 128f);
+        float step = MathF.Max(MathF.Abs(profile.Fall) / 64f, 1f / 128f);
         return (MathF.Round(x / step) * step, MathF.Round(y / step) * step);
     }
 }
