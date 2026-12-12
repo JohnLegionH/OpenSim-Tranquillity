@@ -1254,6 +1254,19 @@
     ;; sooner heard for a close strike. false: thunder without flashes.
     ; lightning = true
 
+    ;# {precipitation} {enabled:true} {Show falling rain and snow in the rain, thunderstorm and snow presets?} {true false} true
+    ;; Falling rain and snow, only with enabled = true: the rain and thunderstorm presets show falling rain (heavier in a
+    ;; thunderstorm) and the snow preset falling snow, around each avatar and drawn by that avatar's own viewer alone. No
+    ;; object is placed in the region and nothing is saved. The fall leans with the region's wind, begins for an avatar
+    ;; who arrives later and ends for one who leaves and when the weather goes. It is not stopped by a roof. false: no
+    ;; falling rain or snow (the sky, wind and sounds stay).
+    ; precipitation = true
+
+    ;# {precipitation_max_particles} {enabled:true} {Most falling particles one avatar's viewer keeps alive?} {} 400
+    ;; The most particles one avatar's viewer is asked to keep alive at once (0 to 1000; 0 shows none). A thunderstorm
+    ;; uses about 300, rain about 140 and snow about 300 of the default 400; a lower value thins the fall.
+    ; precipitation_max_particles = 400
+
     ;# {preset_wind} {enabled:true} {Do weather presets add wind?} {true false} true
     ;; Wind in the weather presets, only with [Wind] wind_plugin = ZephyrWind. While the weather state is a preset's
     ;; name, that preset's wind is added to the region's own, along Zephyr's average wind direction (avg_direction),

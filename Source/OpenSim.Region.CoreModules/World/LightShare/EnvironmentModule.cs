@@ -91,6 +91,8 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
     // Preset sounds. Null unless [Weather] enabled = true.
     private WeatherSoundSettings m_soundSettings;
     private WeatherSounds m_sounds;
+    private WeatherFallSettings m_fallSettings;
+    private WeatherFall m_fall;
 
     internal Func<long> SoundClock { get; init; } = () => Environment.TickCount64;
     internal Random SoundRandom { get; init; } = Random.Shared;
@@ -111,6 +113,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
 
         Enabled = true;
         m_soundSettings = WeatherSoundSettings.Read(source.Configs["Weather"]);
+        m_fallSettings = WeatherFallSettings.Read(source.Configs["Weather"]);
 
         m_log.LogInformation("[{0}]: Module is enabled.", Name);
     }
@@ -233,6 +236,13 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             scene.EventManager.OnMakeChildAgent += m_sounds.Leave;
         }
 
+        if (m_fallSettings is not null)
+        {
+            m_fall = new WeatherFall(scene, m_fallSettings, SoundClock);
+            scene.EventManager.OnFrame += m_fall.Tick;
+            scene.EventManager.OnMakeChildAgent += m_fall.Leave;
+        }
+
         IWeatherState state = scene.RequestModuleInterface<IWindModule>()?.Weather;
         if (state is not null && state.Enabled)
         {
@@ -264,6 +274,11 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         {
             scene.EventManager.OnFrame -= m_sounds.Tick;
             scene.EventManager.OnMakeChildAgent -= m_sounds.Leave;
+        }
+        if (m_fall is not null)
+        {
+            scene.EventManager.OnFrame -= m_fall.Tick;
+            scene.EventManager.OnMakeChildAgent -= m_fall.Leave;
         }
     }
     #endregion
@@ -356,6 +371,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             });
             m_preset = name;
             m_sounds?.Set(name);
+            m_fall?.Set(name);
         }
     }
 
@@ -364,7 +380,10 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
         SaveWeatherPreset(saved);
         ShowWeather(sky);
         if (saved is null)
+        {
             m_sounds?.Set(null); // a sky of the caller's own has no sounds
+            m_fall?.Set(null);
+        }
         ShowChangedSky(transition);
     }
 
@@ -376,6 +395,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
             m_weather = null;
             m_preset = null;
             m_sounds?.Set(null);
+            m_fall?.Set(null);
             ShowChangedSky(transition);
         }
     }
@@ -550,6 +570,7 @@ public class EnvironmentModule : INonSharedRegionModule, IEnvironmentModule
                 ShowWeather(sky);
                 m_preset = map["preset"].AsString();
                 m_sounds?.Set(m_preset);
+                m_fall?.Set(m_preset);
                 m_state?.Restore(m_preset, map["time"].AsInteger(), map["setter"].AsUUID());
                 return;
             }
