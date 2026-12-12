@@ -183,19 +183,24 @@ public class WeatherSoundsTests : OpenSimTestCase
         Assert.Empty(Client(presence).TriggeredSounds);
     }
 
+    /// <summary>The gain of the loop the viewer holds on the avatar after every message so far.</summary>
+    private static float GainOn(ScenePresence presence)
+        => Client(presence).AttachedSounds.Last(s => s.Flags == Loop).Gain;
+
     [Theory]
     [InlineData(0f)]
     [InlineData(2f)]  // the speed the snow preset adds
     [InlineData(7.9f)]
-    public void Snow_PlaysNoWindLoop_UnlessTheWindAtTheAvatarIsStrong(float speed)
+    public void Snow_PlaysTheWindLoopQuietly_UnderTheStrongWindThreshold(float speed)
     {
         ScenePresence presence = Start(wind: new Vector3(speed, 0f, 0f));
 
         Preset("snow");
         Frame(60_000);
 
-        Assert.Equal(UUID.Zero, LoopOn(presence));
-        Assert.Empty(Client(presence).AttachedSounds.Where(s => s.Flags == Loop));
+        Assert.Equal(Wind, LoopOn(presence));
+        Assert.Equal(0.25f, GainOn(presence));
+        Assert.Equal(0.25f, presence.OwnViewerLoopGain);
         Assert.Empty(Client(presence).TriggeredSounds);
     }
 
@@ -203,7 +208,7 @@ public class WeatherSoundsTests : OpenSimTestCase
     [InlineData(8f, 0f)]
     [InlineData(0f, -9f)]
     [InlineData(6f, 6f)]  // 8.5 m/s along the ground, in any direction
-    public void Snow_PlaysTheWindLoop_WhenTheWindAtTheAvatarIsStrong(float x, float y)
+    public void Snow_PlaysTheWindLoopAtFullGain_AtAndAboveTheThreshold(float x, float y)
     {
         ScenePresence presence = Start(wind: new Vector3(x, y, 0f));
 
@@ -211,32 +216,57 @@ public class WeatherSoundsTests : OpenSimTestCase
         Frame(60_000);
 
         Assert.Equal(Wind, LoopOn(presence));
+        Assert.Equal(1f, GainOn(presence));
+        Assert.Equal(1f, presence.OwnViewerLoopGain);
     }
 
     [Fact]
-    public void Snow_WindLoop_FollowsTheWind_WithRoomBetweenStartAndStop()
+    public void Snow_WindLoop_NeverStops_AndItsGainFollowsTheWind_WithRoomBetweenLoudAndQuiet()
     {
         ScenePresence presence = Start(wind: new Vector3(2f, 0f, 0f));
         Preset("snow");
-        Assert.Equal(UUID.Zero, LoopOn(presence));
+        Assert.Equal(Wind, LoopOn(presence));
+        Assert.Equal(0.25f, GainOn(presence));
 
         _wind.Wind = new Vector3(9f, 0f, 0f);
         Frame(5000);
         Assert.Equal(Wind, LoopOn(presence));
+        Assert.Equal(1f, GainOn(presence));
 
-        _wind.Wind = new Vector3(7f, 0f, 0f); // still gusty: no stop and start at the threshold
+        _wind.Wind = new Vector3(7f, 0f, 0f); // still gusty: no change at the threshold
         Frame(5000);
-        Assert.Equal(Wind, LoopOn(presence));
+        Assert.Equal(1f, GainOn(presence));
         Frame(15_000); // the loop is sent a second time 10 s after the first, for a viewer that was not ready
         int sent = Client(presence).AttachedSounds.Count;
         Frame(5000);
         Assert.Equal(sent, Client(presence).AttachedSounds.Count);
-        Assert.Equal(Wind, LoopOn(presence));
+        Assert.Equal(1f, GainOn(presence));
 
         _wind.Wind = new Vector3(4f, 0f, 0f);
         Frame(5000);
-        Assert.Equal(UUID.Zero, LoopOn(presence));
-        Assert.Equal(UUID.Zero, presence.OwnViewerLoopSound);
+        Assert.Equal(Wind, LoopOn(presence));
+        Assert.Equal(0.25f, GainOn(presence));
+        Assert.Equal(0.25f, presence.OwnViewerLoopGain);
+        Assert.Empty(Client(presence).AttachedSounds.Where(s => s.Flags == Stop));
+    }
+
+    [Fact]
+    public void Snow_WindLoop_KeepsPlayingWhileTheAvatarWalks()
+    {
+        ScenePresence presence = Start(wind: new Vector3(2f, 0f, 0f));
+        Preset("snow");
+        int stops = Client(presence).AttachedSounds.Count(s => s.Flags == Stop);
+
+        for (int i = 0; i < 40; i++)
+        {
+            presence.AbsolutePosition += new Vector3(4f, 0f, 0f); // about a walk's step per second
+            Frame(1000);
+        }
+
+        Assert.Equal(Wind, LoopOn(presence));
+        Assert.Equal(Wind, presence.OwnViewerLoopSound);
+        Assert.Equal(stops, Client(presence).AttachedSounds.Count(s => s.Flags == Stop));
+        Assert.Equal(0.25f, GainOn(presence));
     }
 
     [Theory]

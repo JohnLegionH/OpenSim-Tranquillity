@@ -61,7 +61,7 @@ internal sealed class WeatherFallSettings
 /// The source is a cone above the avatar (the viewer picks the angle evenly between the two, and the side evenly round,
 /// LLViewerPartSourceScript::update): particles start at <c>Radius</c> from the avatar, up to <c>Cone</c> from straight
 /// up, and fall by acceleration with no start speed. The cone is wide, so the fall reaches about as far along the ground
-/// as its highest start is high (about 14.5 m for rain from 16 m, about 10.7 m for snow from 20 m), and landings come
+/// as its highest start is high (about 14.5 m for rain from 16 m, about 8.5 m for snow from 9.7 m), and landings come
 /// down at every distance out to that, thinning outwards only as a ring's area grows. Particles are not stopped by a
 /// roof, as no viewer particle is. The age is the shortest that carries the highest start to more than a metre below
 /// the feet, so little of a particle's life is spent under the ground, where it still counts against the viewer's limit.
@@ -76,9 +76,10 @@ internal sealed class WeatherFallSettings
 /// <para>
 /// Keeping up with an avatar that walks: the fall is released where the avatar is when each particle starts, so the
 /// middle of what reaches the ground is behind a walker by the speed times the fall time. The fall times are short
-/// (about 2 s for rain, 1.7 s for a thunderstorm, 2.6 s for snow from its highest start) and the patch wide enough that a
-/// walker at the server's normal speed has particles around it at every height. A runner is left with fewer, and an
-/// avatar in flight outruns the fall; the source sends only what is relative to the avatar's position when released.
+/// (about 2 s for rain, 1.7 s for a thunderstorm) and the patch wide enough that a walker at the server's normal speed has
+/// particles around it at every height. Snow falls slowly (about 8 s from its highest start), so a walker is soon ahead of
+/// the flakes that land and has around it the ones just released. A runner is left with fewer, and an avatar in flight
+/// outruns the fall; the source sends only what is relative to the avatar's position when released.
 /// </para>
 /// <para>
 /// The particles are released at the shortest interval the viewer allows, a few at a time, never in batches. One wind
@@ -119,16 +120,19 @@ internal sealed class WeatherFall
     //
     // Rain: thin light grey-white streaks, lit by the sky, a slight lean. A thunderstorm keeps about three quarters more
     // alive, falls faster, has longer and darker streaks, and leans a little more. Snow: flakes large enough to see across
-    // a street, nearly straight down, falling more slowly than rain but fast enough for a walker to keep up with.
+    // a street, nearly straight down, falling slowly.
     //
     // Rain and thunderstorm start up to 16 m above the ground (radius 15 plus the avatar's height above its feet) in a
-    // cone of 1.3125 rad, and land out to 15 * sin(1.3125) = 14.5 m. Snow starts up to 20 m up in a cone of 0.59375 rad
-    // and lands out to 10.7 m: with its whole 3000 alive that is 8.3 flakes per square metre of ground, the density of
-    // a fall of 2460 over 9.9 m, and a wider reach would be thinner under the same cap. A snow that falls that quickly
-    // (6 m/s^2 from rest) takes 2.6 s to land; a slower one is left far behind by a walker.
+    // cone of 1.3125 rad, and land out to 15 * sin(1.3125) = 14.5 m.
+    //
+    // Snow starts up to 9.7 m above the ground (radius 8.5 plus 1.2) in a cone of 1.5625 rad (90 degrees less 1/32 rad) and
+    // lands out to 8.5 m. It falls from rest at 0.3125 m/s^2, so the highest flake takes sqrt(2 * 9.7 / 0.3125) = 7.9 s
+    // and lands at sqrt(2 * 9.7 * 0.3125) = 2.5 m/s; lower starts take less. A start at rest reaches no farther than it
+    // starts high, so a slower fall cannot be wider, and the flakes' count is set by the density instead of the cap:
+    // 1800 over 8.5 m is 7.9 per square metre of ground, the density of the fall of 2460 over 9.9 m that read as snow.
     private static readonly Profile Rain = new(0.55f, -8f, 0.05f, 0.0625f, 0.0625f, 0.875f, new Vector3(0.92f, 0.94f, 0.97f), 0.65f, 15f, 1.3125f, FollowVelocity);
     private static readonly Profile Storm = new(1f, -12f, 0.1f, 0.1f, 0.0625f, 1.125f, new Vector3(0.88f, 0.9f, 0.94f), 0.65f, 15f, 1.3125f, FollowVelocity);
-    private static readonly Profile Snow = new(1f, -6f, 0.06f, 0.03125f, 0.1875f, 0.1875f, new Vector3(1f, 1f, 1f), 0.9f, 19f, 0.59375f, Emissive);
+    private static readonly Profile Snow = new(0.6f, -0.3125f, 0.004f, 0.0625f, 0.1875f, 0.1875f, new Vector3(1f, 1f, 1f), 0.9f, 8.5f, 1.5625f, Emissive);
 
     /// <summary>
     /// The viewer refuses a burst interval under 0.01 s (LLPartSysData in llpartdata.cpp) and the block counts it in 1/256 s,

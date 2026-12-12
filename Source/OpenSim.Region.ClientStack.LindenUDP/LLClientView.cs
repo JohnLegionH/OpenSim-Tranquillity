@@ -7654,7 +7654,7 @@ public class LLClientView : IClientAPI, IClientCore, IClientIM, IClientChat, ICl
         {
             zc.AddUUID(loop);
             zc.AddUUID(data.UUID); // owner
-            zc.AddFloat(1f);       // gain
+            zc.AddFloat(data.OwnViewerLoopGain); // gain
             zc.AddByte((byte)SoundFlags.Loop);
             zc.AddZeros(4);        // radius
         }

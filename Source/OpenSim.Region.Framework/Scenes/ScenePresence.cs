@@ -126,6 +126,9 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
     /// </summary>
     public UUID OwnViewerLoopSound { get; set; }
 
+    /// <summary>The gain, 0 to 1, of <see cref="OwnViewerLoopSound"/> as the avatar's full update names it.</summary>
+    public float OwnViewerLoopGain { get; set; } = 1f;
+
     public void TriggerScenePresenceUpdated()
     {
         m_scene?.EventManager.TriggerScenePresenceUpdated(this);

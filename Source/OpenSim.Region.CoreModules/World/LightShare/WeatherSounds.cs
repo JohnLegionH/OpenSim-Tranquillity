@@ -85,12 +85,15 @@ internal sealed class WeatherSounds
     /// <summary>A flash is cleared a second time, should a resent flash have reached the viewer after the first clear.</summary>
     private const long SecondClearMs = 2000;
     private const float Gain = 1f;
+    /// <summary>The gain of snow's wind loop while the wind at the avatar is under the strong-wind threshold: a quiet bed of sound.</summary>
+    internal const float QuietGain = 0.25f;
     /// <summary>
-    /// Snow plays its wind loop only while the wind at the avatar is strong: from this speed along the ground, in m/s
-    /// (a thunderstorm's preset wind is 14 with lulls to about 8, rain's 6, snow's own 2). Light snow is quiet.
+    /// Snow plays its wind loop at full gain while the wind at the avatar is strong: from this speed along the ground, in
+    /// m/s (a thunderstorm's preset wind is 14 with lulls to about 8, rain's 6, snow's own 2), and at <see cref="QuietGain"/>
+    /// otherwise. Light snow is quiet, not silent.
     /// </summary>
     internal const float StrongWind = 8f;
-    /// <summary>Once on, the snow's wind loop stops only when the wind falls under this, so a wind about the threshold does not start and stop it.</summary>
+    /// <summary>Once at full gain, the snow's wind loop goes quiet again only when the wind falls under this, so a wind about the threshold does not switch it back and forth.</summary>
     internal const float CalmWind = 6f;
     /// <summary>The wind at an avatar is read this often at most, for the preset whose wind sound follows the wind.</summary>
     private const long WindCheckMs = 1000;
@@ -99,6 +102,7 @@ internal sealed class WeatherSounds
     {
         public ScenePresence Presence;
         public UUID Loop;
+        public float LoopGain;
         public long ResendAt;
         public long RepeatAt;
         /// <summary>The number of the last strike this viewer was shown.</summary>
@@ -289,21 +293,29 @@ internal sealed class WeatherSounds
             m_listeners[presence.UUID] = listener = new Listener { Presence = presence, RepeatAt = now };
         }
 
-        UUID loop = m_windGated ? LoopInTheWind(presence, listener, now) : m_loop;
+        UUID loop = m_loop;
+        float gain = m_windGated ? GainInTheWind(presence, listener, now) : Gain;
         if (listener.Loop != loop)
         {
             StopLoop(presence, listener);
             if (loop != UUID.Zero)
             {
-                StartLoop(presence, loop);
+                StartLoop(presence, loop, gain);
                 listener.Loop = loop;
+                listener.LoopGain = gain;
                 listener.ResendAt = now + ResendMs;
             }
+        }
+        else if (loop != UUID.Zero && listener.LoopGain != gain)
+        {
+            // The same loop, louder or quieter: it is sent again with the new gain and not stopped, so it keeps playing.
+            StartLoop(presence, loop, gain);
+            listener.LoopGain = gain;
         }
         else if (listener.ResendAt != 0 && now >= listener.ResendAt)
         {
             if (loop != UUID.Zero)
-                StartLoop(presence, loop);
+                StartLoop(presence, loop, listener.LoopGain);
             listener.ResendAt = 0;
         }
 
@@ -317,28 +329,28 @@ internal sealed class WeatherSounds
     }
 
     /// <summary>
-    /// The loop of a preset whose sound follows the wind: heard while the wind at this avatar is strong. The wind is the
-    /// one the falling rain leans with and a script's llWind returns.
+    /// The gain of the loop of a preset whose volume follows the wind: full while the wind at this avatar is strong, quiet
+    /// otherwise. The wind is the one the falling rain leans with and a script's llWind returns.
     /// </summary>
-    private UUID LoopInTheWind(ScenePresence presence, Listener listener, long now)
+    private float GainInTheWind(ScenePresence presence, Listener listener, long now)
     {
-        if (m_loop == UUID.Zero)
-            return UUID.Zero;
         if (now >= listener.WindAt)
         {
             listener.WindAt = now + WindCheckMs;
             float speed = WeatherWind.Horizontal(WeatherWind.At(m_scene, presence));
             listener.Windy = speed >= (listener.Windy ? CalmWind : StrongWind);
         }
-        return listener.Windy ? m_loop : UUID.Zero;
+        return listener.Windy ? Gain : QuietGain;
     }
 
-    private static void StartLoop(ScenePresence presence, UUID sound)
+    private static void StartLoop(ScenePresence presence, UUID sound, float gain)
     {
-        // The avatar's own full updates (sent when its falling rain changes) name the loop, or they would remove it.
+        // The avatar's own full updates (sent when its falling rain changes) name the loop and its gain, or they would
+        // remove it or set it back to full.
         presence.OwnViewerLoopSound = sound;
+        presence.OwnViewerLoopGain = gain;
         presence.ControllingClient.SendPlayAttachedSound(
-            sound, presence.UUID, presence.UUID, Gain, (byte)SoundFlags.Loop);
+            sound, presence.UUID, presence.UUID, gain, (byte)SoundFlags.Loop);
     }
 
     private static void StopLoop(ScenePresence presence, Listener listener)
@@ -346,9 +358,11 @@ internal sealed class WeatherSounds
         if (listener.Loop == UUID.Zero)
             return;
         presence.OwnViewerLoopSound = UUID.Zero;
+        presence.OwnViewerLoopGain = 1f;
         presence.ControllingClient.SendPlayAttachedSound(
             UUID.Zero, presence.UUID, presence.UUID, 0f, (byte)SoundFlags.Stop);
         listener.Loop = UUID.Zero;
+        listener.LoopGain = 0f;
         listener.ResendAt = 0;
     }
 
