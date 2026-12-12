@@ -110,6 +110,14 @@ public class ScenePresence : EntityBase, IScenePresence, IDisposable
         }
     }
 
+    /// <summary>
+    /// A particle system (the bytes of Primitive.ParticleSystem) the avatar's own viewer draws around the avatar, or
+    /// null. It is written into the avatar's ObjectUpdate only when that update goes to the avatar's own viewer, so
+    /// no other viewer sees it, and it is not saved or part of the appearance. A viewer takes a particle system from
+    /// the update of any object, an avatar included. After setting it, send the avatar a full update of itself.
+    /// </summary>
+    public byte[] OwnViewerParticles { get; set; }
+
     public void TriggerScenePresenceUpdated()
     {
         m_scene?.EventManager.TriggerScenePresenceUpdated(this);

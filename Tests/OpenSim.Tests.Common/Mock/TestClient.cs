@@ -778,8 +778,12 @@ public class TestClient : IClientAPI, IClientCore
     {
     }
 
+    /// <summary>The entities this client was sent a full update of, with what the avatar's own-viewer particles were then.</summary>
+    public List<(ISceneEntity Entity, byte[] OwnViewerParticles)> FullUpdates { get; } = new();
+
     public void SendEntityFullUpdateImmediate(ISceneEntity ent)
     {
+        FullUpdates.Add((ent, (ent as ScenePresence)?.OwnViewerParticles));
     }
 
     public void SendEntityTerseUpdateImmediate(ISceneEntity ent)
