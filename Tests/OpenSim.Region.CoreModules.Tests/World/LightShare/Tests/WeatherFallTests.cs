@@ -151,32 +151,144 @@ public class WeatherFallTests : OpenSimTestCase
     }
 
     [Theory]
-    [InlineData("rain")]
-    [InlineData("thunderstorm")]
-    [InlineData("snow")]
-    public void EachParticle_IsALargeSquareSheet_ThatGrowsAsItFalls(string name)
+    [InlineData("rain", 1.2f, 2.0f, 3.5f, 4f, 150, 900)]
+    [InlineData("thunderstorm", 1.5f, 2.2f, 3.5f, 4f, 300, 1400)]
+    [InlineData("snow", 0.4f, 0.6f, 1.0f, 1.25f, 700, 2500)]
+    public void EachParticle_IsASoftClump_ThatGrowsAsItFalls(string name, float startLow, float startHigh, float endLow, float endHigh, int fewest, int most)
     {
         ScenePresence presence = Start();
 
         Preset(name);
 
-        // A sheet carries a picture of many drops, so a few hundred particles show thousands. The viewer takes up to
-        // 4 m for a scale (MAX_PART_SCALE in llpartdata.cpp); a sheet starts smaller than it ends, so sizes are mixed.
+        // A clump is a round picture of a few flakes or a few dozen streaks. It grows over its life, so the air holds
+        // clumps of every size from the start to the end value at once. The viewer takes up to 4 m for a scale
+        // (MAX_PART_SCALE in llpartdata.cpp). Snow is many small clumps; rain keeps larger ones.
         Primitive.ParticleSystem system = Particles(presence);
         Assert.Equal(system.PartStartScaleX, system.PartStartScaleY);
         Assert.Equal(system.PartEndScaleX, system.PartEndScaleY);
-        Assert.InRange(system.PartStartScaleX, 2f, 3.5f);
-        Assert.InRange(system.PartEndScaleX, 3.5f, 4f);
+        Assert.InRange(system.PartStartScaleX, startLow, startHigh);
+        Assert.InRange(system.PartEndScaleX, endLow, endHigh);
         Assert.True((Flags(presence) & InterpScale) != 0, "the size runs from start to end");
-        Assert.True((Flags(presence) & InterpColor) != 0, "a sheet fades in, so none appears out of the air");
-        Assert.True(system.PartStartColor.A < system.PartEndColor.A);
-        Assert.InRange(Alive(system), 150, 1200); // a few hundred to a thousand sheets, not thousands of streaks
+        Assert.InRange(Alive(system), fewest, most);
     }
 
     [Theory]
-    [InlineData("rain", "980eb98e-4aba-449f-bbcf-039394c7f5dd")]
-    [InlineData("thunderstorm", "980eb98e-4aba-449f-bbcf-039394c7f5dd")]
-    [InlineData("snow", "2ce3257b-3dbe-463c-87f4-e6d446c9f4f9")]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    [InlineData("snow")]
+    public void EveryClump_FadesInFromNothing_SoNoneAppearsOutOfTheAir(string name)
+    {
+        ScenePresence presence = Start();
+
+        Preset(name);
+
+        // The viewer runs a particle's colour in a straight line from the start value to the end value, so a clump
+        // that starts at no opacity is drawn from nothing. It cannot also fade out: one line has no second turn. It
+        // ends below the ground, where terrain hides it.
+        Primitive.ParticleSystem system = Particles(presence);
+        Assert.True((Flags(presence) & InterpColor) != 0);
+        Assert.Equal(0f, system.PartStartColor.A);
+        Assert.True(system.PartEndColor.A >= 0.5f);
+    }
+
+    [Fact]
+    public void Snow_IsManySmallClumps_UsingMostOfTheCap_RainKeepsLargerOnes()
+    {
+        ScenePresence presence = Start();
+        Preset("rain");
+        Primitive.ParticleSystem rain = Particles(presence);
+
+        Preset("snow");
+        Primitive.ParticleSystem snow = Particles(presence);
+
+        Assert.True(Alive(snow) >= 2500 * 0.5, $"snow keeps {Alive(snow)} of 2500");
+        Assert.True(Alive(snow) <= 2500, $"snow keeps {Alive(snow)} of 2500");
+        Assert.True(snow.PartEndScaleX <= 1.25f && rain.PartStartScaleX >= snow.PartEndScaleX, "snow clumps are the smaller");
+    }
+
+    /// <summary>
+    /// When each clump of a system reaches the ground, as the viewer releases them: PerBurst of them every BurstRate,
+    /// each along a direction picked evenly in the cone, a start speed between the two limits along it.
+    /// </summary>
+    private static List<double> ArrivalTimes(Primitive.ParticleSystem system, double seconds)
+    {
+        var random = new Random(11);
+        var arrivals = new List<double>();
+        double a = system.PartAcceleration.Z;
+        for (double release = 0; release < seconds; release += system.BurstRate)
+        {
+            for (int i = 0; i < system.BurstPartCount; i++)
+            {
+                double theta = system.InnerAngle + random.NextDouble() * (system.OuterAngle - system.InnerAngle);
+                double speed = system.BurstSpeedMin + random.NextDouble() * (system.BurstSpeedMax - system.BurstSpeedMin);
+                double above = system.BurstRadius * Math.Cos(theta) + FeetBelow, vz = speed * Math.Cos(theta);
+                double t = (-vz - Math.Sqrt(vz * vz - 2 * a * above)) / a;
+                arrivals.Add(release + t);
+            }
+        }
+        return arrivals;
+    }
+
+    [Theory]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    [InlineData("snow")]
+    public void TheClumps_AreReleasedSteadily_InSmallBurstsOftenNotInBatches(string name)
+    {
+        ScenePresence presence = Start();
+
+        Preset(name);
+
+        // A batch of a dozen or more every eighth of a second showed as flat waves. Now a few at a time at the
+        // shortest interval the viewer allows (it refuses bursts closer than 0.01 s; the block counts in 1/256 s).
+        Primitive.ParticleSystem system = Particles(presence);
+        int most = name == "thunderstorm" ? 6 : 2;
+        Assert.True(system.BurstPartCount >= 1 && system.BurstPartCount <= most, $"{name}: {system.BurstPartCount} per burst");
+        Assert.True(system.BurstRate <= 1f / 16f, $"{name}: a burst every {system.BurstRate} s");
+    }
+
+    [Theory]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    [InlineData("snow")]
+    public void TheArrivalsAtTheGround_AreSpreadEvenlyInTime(string name)
+    {
+        ScenePresence presence = Start();
+        Preset(name);
+        Primitive.ParticleSystem system = Particles(presence);
+        double age = system.PartMaxAge;
+
+        // Once the first clumps have landed, count the arrivals in equal slices of time, each slice wide enough for about
+        // 300 of them. Clumps released at even steps and delayed by a random start height and speed land like a steady
+        // random stream, so a slice may differ from the mean by chance (its square root, as for any count) and by no more
+        // than four times that; a wave would put a slice far above and its neighbours far below.
+        double from = age * 2;
+        List<double> arrivals = ArrivalTimes(system, from + age * 2 + 600).Where(t => t >= from).ToList();
+        double rate = system.BurstPartCount / system.BurstRate;
+        double slice = Math.Ceiling(300 / rate);
+        int slices = (int)(500 / slice);
+        var counts = new int[slices];
+        foreach (double t in arrivals)
+        {
+            int n = (int)((t - from) / slice);
+            if (n < slices)
+                counts[n]++;
+        }
+        double mean = rate * slice;
+        Assert.True(counts.All(n => Math.Abs(n - mean) <= 4 * Math.Sqrt(mean)),
+            $"{name}: arrivals in {slice} s slices (mean {mean:F0}): {string.Join(" ", counts)}");
+        // And no instant of its own: in one frame at 60 frames a second, the mean plus six times its square root.
+        var frames = new Dictionary<int, int>();
+        foreach (double t in arrivals.Where(t => t < from + 500))
+            frames[(int)(t * 60)] = frames.GetValueOrDefault((int)(t * 60)) + 1;
+        double perFrame = rate / 60;
+        Assert.True(frames.Values.Max() <= perFrame + 6 * Math.Sqrt(perFrame) + 2, $"{name}: {frames.Values.Max()} in one frame, mean {perFrame:F1}");
+    }
+
+    [Theory]
+    [InlineData("rain", "2a8016e5-194b-415c-9674-773789c29964")]
+    [InlineData("thunderstorm", "2a8016e5-194b-415c-9674-773789c29964")]
+    [InlineData("snow", "5457c159-4d44-4f04-95de-e1308d7551ca")]
     public void TheSheet_IsTheLibraryTextureOfThePreset(string name, string texture)
     {
         ScenePresence presence = Start();
@@ -508,11 +620,11 @@ public class WeatherFallTests : OpenSimTestCase
     private static double LowestPoint(Primitive.ParticleSystem system, uint flags, out double highestStart)
     {
         // A cone starts on a cap of a sphere; a sphere starts as high as its radius, and a particle sent upwards
-        // starts with the burst speed at most.
+        // starts with the burst speed at most (straight up, for the clump that starts highest).
         bool sphere = system.Pattern == Primitive.ParticleSystem.SourcePattern.Explode;
         highestStart = sphere ? system.BurstRadius : system.BurstRadius * Math.Cos(system.InnerAngle);
         bool wind = (flags & Wind) != 0;
-        double z = highestStart, speed = sphere ? system.BurstSpeedMax : 0;
+        double z = highestStart, speed = system.BurstSpeedMax; // the worst case is a start speed straight up
         for (int step = 0; step < (int)Math.Floor(system.PartMaxAge / ViewerStep); step++)
         {
             z += speed * ViewerStep;
@@ -592,20 +704,22 @@ public class WeatherFallTests : OpenSimTestCase
     }
 
     [Theory]
-    [InlineData("rain")]
-    [InlineData("thunderstorm")]
-    [InlineData("snow")]
-    public void EachParticle_FallsAlongTheWind_WithNoRandomSpeedToSwirl(string name)
+    [InlineData("rain", 1.5f)]
+    [InlineData("thunderstorm", 1.5f)]
+    [InlineData("snow", 0.25f)]
+    public void EachParticle_FallsAlongTheWind_WithOnlyASmallSpeedSpreadAndNoSwirl(string name, float most)
     {
         ScenePresence presence = Start();
 
         Preset(name);
 
-        // A random start speed along a random direction (the explode pattern) gave each particle a different way
-        // to fall, and the sheets turned with it. The direction of the fall is now the acceleration's alone.
+        // The explode pattern gave each particle its own random direction and the sheets turned with it. Now the
+        // direction of the fall is the acceleration's, and the only start speed is a small one along the cone: it staggers
+        // when the clumps arrive, and is gone in the first moments of a fall at 8 m/s squared.
         Primitive.ParticleSystem system = Particles(presence);
+        Assert.Equal(Primitive.ParticleSystem.SourcePattern.AngleCone, system.Pattern);
         Assert.Equal(0f, system.BurstSpeedMin);
-        Assert.Equal(0f, system.BurstSpeedMax);
+        Assert.Equal(most, system.BurstSpeedMax);
     }
 
     private static readonly double[] RingEdges = [0, 5, 10, 15, 20, 25, 30];
@@ -665,10 +779,10 @@ public class WeatherFallTests : OpenSimTestCase
         // Every distance gets the same share of the landings, 5 m ring by 5 m ring: close sheets that fill the view,
         // middle ones and far ones that are small, so the fall has depth and is neither a ring nor a wall.
         double[] share = LandingShares(Particles(presence), out double farthest);
-        Assert.InRange(farthest, 29, 32);
+        Assert.InRange(farthest, 29, 36);
         Assert.True(Particles(presence).BurstRadius * Math.Cos(Particles(presence).OuterAngle) > 10,
             "every sheet starts well above the avatar, so none is spent below the ground");
-        Assert.True(share.Min() >= 0.12 && share.Max() <= 0.25,
+        Assert.True(share.Min() >= 0.10 && share.Max() <= 0.25,
             $"{name}: share of landings by 5 m ring {string.Join(", ", share.Select(d => d.ToString("G3")))}");
     }
 
@@ -728,8 +842,8 @@ public class WeatherFallTests : OpenSimTestCase
         Assert.True(-system.PartAcceleration.Z < -rain.PartAcceleration.Z / 10, "snow falls slowly");
     }
 
-    private static readonly UUID RainSheet = new("980eb98e-4aba-449f-bbcf-039394c7f5dd");
-    private static readonly UUID SnowSheet = new("2ce3257b-3dbe-463c-87f4-e6d446c9f4f9");
+    private static readonly UUID RainSheet = new("2a8016e5-194b-415c-9674-773789c29964");
+    private static readonly UUID SnowSheet = new("5457c159-4d44-4f04-95de-e1308d7551ca");
 
     private static string AppData()
     {
@@ -778,6 +892,6 @@ public class WeatherFallTests : OpenSimTestCase
         Assert.Equal(items.Count, items.Select(i => i["inventoryID"]).Distinct().Count());
         var version = XDocument.Load(Path.Combine(inventory, "Libraries.xml")).Root!.Elements("Section").Select(Keys)
             .First(k => k.ContainsKey("RootVersion"));
-        Assert.True(int.Parse(version["RootVersion"]) >= 431, "a library that changed has a new version, or a client keeps its copy");
+        Assert.True(int.Parse(version["RootVersion"]) >= 432, "a library that changed has a new version, or a client keeps its copy");
     }
 }

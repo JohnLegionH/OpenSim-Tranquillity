@@ -27,10 +27,10 @@ internal sealed class WeatherFallSettings
     public int MaxParticles { get; private set; } = DefaultMaxParticles;
 
     /// <summary>The picture each particle of rain and thunderstorm carries: assets of the default library; zero for the viewer's own default particle.</summary>
-    public UUID RainTexture { get; private set; } = new("980eb98e-4aba-449f-bbcf-039394c7f5dd");
+    public UUID RainTexture { get; private set; } = new("2a8016e5-194b-415c-9674-773789c29964");
 
     /// <summary>The picture each particle of snow carries.</summary>
-    public UUID SnowTexture { get; private set; } = new("2ce3257b-3dbe-463c-87f4-e6d446c9f4f9");
+    public UUID SnowTexture { get; private set; } = new("5457c159-4d44-4f04-95de-e1308d7551ca");
 
     /// <summary>The settings, or null when weather or its precipitation is not enabled.</summary>
     public static WeatherFallSettings Read(IConfig weather)
@@ -71,18 +71,27 @@ internal sealed class WeatherFallSettings
 /// edit or take.
 /// </para>
 /// <para>
-/// A particle is a sheet: a large square that carries a picture of many streaks (rain) or flakes (snow) on a
-/// transparent ground (the library textures WeatherRainSheet and WeatherSnowSheet), so a few hundred particles show
-/// many thousands of drops. A viewer draws a particle with the follow-velocity flag as a square whose up edge lies along
-/// the particle's velocity as seen from the camera (LLVOPartGroup::getGeometry in llvopartgroup.cpp), so the streaks in
-/// the picture point along the fall wherever it leans.
+/// A particle is a clump: a square that carries a soft round picture of many streaks (rain) or a few flakes (snow) on a
+/// transparent ground, fading to nothing well inside the square so no edge shows (the library textures
+/// WeatherRainSheet and WeatherSnowSheet), so a few hundred to a thousand particles show many thousands of drops. A
+/// viewer draws a particle with the follow-velocity flag as a square whose up edge lies along the particle's velocity as
+/// seen from the camera (LLVOPartGroup::getGeometry in llvopartgroup.cpp), so the streaks in the picture point along the
+/// fall wherever it leans.
 /// </para>
 /// <para>
-/// The source is a cone above the avatar, 36 m from the avatar to where a sheet starts, opening up to about 57 degrees
-/// from straight up (the viewer picks the angle evenly between the two, LLViewerPartSourceScript::update). The sheets
-/// start 19 to 36 m up and fall straight down by acceleration, from rest and with no random speed, so every sheet falls
-/// the way the wind leans it and all of them reach the ground between the avatar and about 30 m out, at every
-/// distance in between. They are not stopped by a roof, as no viewer particle is.
+/// What a particle system gives for variety, and what it does not. It gives: a start and an end size and colour that the
+/// viewer runs in a straight line over each particle's life (so clumps of every size and opacity are in the air at once,
+/// and each fades in), a cone of start directions, a start speed picked between two limits, and the release as bursts at
+/// a fixed interval. It does not give: a different picture, size or colour for each particle, a turn of the picture,
+/// a fade in and out in the same life (one straight line has no second turn), or a second system on the same avatar.
+/// </para>
+/// <para>
+/// The source is a cone above the avatar, 36 m from the avatar to where a clump starts, opening up to about 57 degrees
+/// from straight up (the viewer picks the angle evenly between the two, LLViewerPartSourceScript::update). The clumps
+/// start 19 to 36 m up and fall by acceleration from a small start speed along the cone, so they differ in start height
+/// and speed and reach the ground one after another between the avatar and about 35 m out, at every distance in
+/// between. They are released a few at a time at the shortest interval the viewer allows, not in batches, so nothing
+/// arrives as a wave. They are not stopped by a roof, as no viewer particle is.
 /// </para>
 /// <para>
 /// One wind decides the lean: the region's wind at the avatar (see <see cref="WeatherWind"/>), added to the sheets'
@@ -100,12 +109,13 @@ internal sealed class WeatherFall
     /// <param name="Share">The part of an avatar's particle cap this system keeps alive at once.</param>
     /// <param name="Lean">Sideways acceleration per metre per second of wind.</param>
     /// <param name="MaxSlant">The most the fall leans, as sideways over downward acceleration (1 is 45 degrees).</param>
-    /// <param name="StartSize">The side of a sheet when it starts; it grows to <paramref name="EndSize"/>, so sizes are mixed.</param>
+    /// <param name="StartSize">The side of a clump when it starts; it grows to <paramref name="EndSize"/>, so sizes are mixed.</param>
+    /// <param name="Speed">The most a clump is thrown along its start direction (from 0); a small spread that staggers arrivals.</param>
     /// <param name="Radius">Distance from the avatar at which a sheet starts.</param>
     /// <param name="Cone">The widest angle from straight up at which a sheet starts, in radians.</param>
     private sealed record Profile(
         float Share, float MaxAge, float Fall, float Lean, float MaxSlant, float StartSize, float EndSize,
-        Vector3 Color, float StartAlpha, float EndAlpha, float Radius, float Cone, uint Flags, bool Snow);
+        Vector3 Color, float StartAlpha, float EndAlpha, float Radius, float Cone, float Speed, uint Flags, bool Snow);
 
     // The viewer's particle data flags (the LSL PSYS_PART_ values).
     private const uint InterpColor = 1;     // the colour runs from the start value to the end value over the particle's life
@@ -117,24 +127,29 @@ internal sealed class WeatherFall
     // angle, 1/256 for an age and a speed, 1/128 for an acceleration), so what the viewer reads is what is written here.
     // A viewer takes at most 4 m for a scale (MAX_PART_SCALE in llpartdata.cpp).
     //
-    // A sheet starts up to Radius above the avatar's position and falls Fall * age^2 / 2. The viewer steps a particle by
-    // up to 0.1 s, which loses about Fall * MaxAge * 0.05 of that. The fall has to end more than a metre below the feet of
-    // the tallest avatar (about 1.2 m below its position); WeatherFallTests checks it.
+    // A clump starts up to Radius above the avatar's position and rises by its start speed, then falls
+    // Fall * age^2 / 2. The viewer steps a particle by up to 0.1 s, which loses about Fall * MaxAge * 0.05 of that. The fall
+    // has to end more than a metre below the feet of the tallest avatar (about 1.2 m below its position); WeatherFallTests
+    // checks it.
     //
-    // Each sheet fades in over its life (the colour runs from a low to the full opacity), so none shows up in mid air,
-    // and grows (the size runs from the start to the end value), so near the ground the sheets are of mixed sizes.
+    // Each clump fades in over its life (the colour runs from no opacity to the full one), so none shows up in mid air,
+    // and grows (the size runs from the start to the end value), so the air holds clumps of every size at once. It ends
+    // below the ground, where terrain hides it; the viewer's straight-line colour cannot also fade it out.
     //
-    // Rain: light grey-white streaks, lit by the sky, a slight lean. A thunderstorm keeps twice as many sheets alive,
-    // falls faster, is darker and more opaque, and leans a lot and with the gusts. Snow: soft flakes, falling slowly, nearly
-    // straight down.
-    private static readonly Profile Rain = new(0.2f, 3.5f, -8f, 0.12f, 0.3f, 2.5f, 4f, new Vector3(0.92f, 0.94f, 0.97f), 0.45f, 0.7f, 36f, 1f, FollowVelocity, false);
-    private static readonly Profile Storm = new(0.4f, 3f, -12f, 0.5f, 1f, 3f, 4f, new Vector3(0.8f, 0.83f, 0.88f), 0.55f, 0.9f, 36f, 1f, FollowVelocity, false);
-    private static readonly Profile Snow = new(0.18f, 30f, -0.125f, 0.006f, 0.3f, 2f, 4f, new Vector3(1f, 1f, 1f), 0.6f, 1f, 36f, 1f, Emissive, true);
+    // Rain: light grey-white streaks, lit by the sky, a slight lean, clumps of 1.5 to 4 m. A thunderstorm keeps about
+    // twice as many alive, falls faster, is darker and more opaque, and leans a lot and with the gusts. Snow: many small
+    // clumps of a few flakes, 0.5 to 1.2 m, falling slowly, nearly straight down, with a little drift from its start speed.
+    private static readonly Profile Rain = new(0.22f, 3.5f, -8f, 0.12f, 0.3f, 1.5f, 4f, new Vector3(0.92f, 0.94f, 0.97f), 0f, 0.7f, 36f, 1f, 1.5f, FollowVelocity, false);
+    private static readonly Profile Storm = new(0.5f, 3.5f, -12f, 0.5f, 1f, 2f, 4f, new Vector3(0.8f, 0.83f, 0.88f), 0f, 0.9f, 36f, 1f, 1.5f, FollowVelocity, false);
+    private static readonly Profile Snow = new(0.6f, 28f, -0.125f, 0.006f, 0.3f, 0.5f, 1.2f, new Vector3(1f, 1f, 1f), 0f, 1f, 36f, 1f, 0.25f, Emissive, true);
 
-    /// <summary>A multiple of 1/256, as the block holds a rate in 8.8 fixed point; 0.1 would be read as 0.0977.</summary>
-    private const float BurstRate = 0.125f;
-    /// <summary>The block holds the particles of a burst in one byte.</summary>
-    private const int MostPerBurst = 255;
+    /// <summary>
+    /// The viewer refuses a burst interval under 0.01 s (LLPartSysData in llpartdata.cpp) and the block counts it in 1/256 s,
+    /// so the shortest is 3/256 s. A burst holds at most this many, and the fewest that reach the wanted count are used.
+    /// </summary>
+    private const int TicksPerSecond = 256;
+    private const int FewestTicks = 3;
+    private const int MostPerBurst = 6;
 
     private sealed class Listener
     {
@@ -250,18 +265,19 @@ internal sealed class WeatherFall
 
     private static byte[] Build(Profile profile, Vector3 wind, int maxParticles, UUID texture)
     {
-        // Alive at once: particles per burst times the age over the burst interval. The profile's share of the cap is
-        // what is kept alive. A burst of only a few is too coarse a step for a share of the cap (one sheet more or less
-        // is a large part of a small count), so then one particle goes in each burst and the bursts are spaced to fit,
-        // rounded up so it never passes the cap. A cap so small that even that is under half a sheet still shows half one.
-        float budget = Math.Max(maxParticles * profile.Share, Math.Min(maxParticles, 0.5f));
-        int perBurst = (int)Math.Min(MostPerBurst, MathF.Floor(budget * BurstRate / profile.MaxAge));
-        float rate = BurstRate;
-        if (perBurst < 4)
-        {
-            perBurst = 1;
-            rate = MathF.Ceiling(profile.MaxAge / budget * 256f) / 256f;
-        }
+        // Alive at once: particles per burst times the age over the burst interval. The profile's share of the cap is what
+        // is kept alive, and never more than the cap. The clumps are released steadily: the shortest interval the viewer
+        // allows, and the fewest per burst that reach the count (one or two for most), so they do not come in batches.
+        // The interval is a whole number of 1/256 s (the block's step), rounded to the nearest count and up when the
+        // count would pass the cap. A cap so small that even one burst of one is under half a clump still shows half one.
+        float budget = Math.Min(Math.Max(maxParticles * profile.Share, Math.Min(maxParticles, 0.5f)), maxParticles);
+        int perBurst = 1;
+        while (perBurst < MostPerBurst && perBurst * profile.MaxAge * TicksPerSecond / FewestTicks < budget * 0.9f)
+            perBurst++;
+        int ticks = Math.Clamp((int)MathF.Round(perBurst * profile.MaxAge * TicksPerSecond / budget), FewestTicks, 65535);
+        while (ticks < 65535 && perBurst * profile.MaxAge * TicksPerSecond / ticks > maxParticles)
+            ticks++;
+        float rate = ticks / (float)TicksPerSecond;
 
         (float leanX, float leanY) = Lean(wind, profile);
         var system = new Primitive.ParticleSystem
@@ -275,7 +291,7 @@ internal sealed class WeatherFall
             BurstRate = rate,
             BurstPartCount = (byte)perBurst,
             BurstSpeedMin = 0f,
-            BurstSpeedMax = 0f, // no random speed: every sheet falls the way the wind leans it
+            BurstSpeedMax = profile.Speed, // a small spread: it staggers the arrivals and does not turn the fall
             PartMaxAge = profile.MaxAge,
             PartAcceleration = new Vector3(leanX, leanY, profile.Fall),
             PartDataFlags = (Primitive.ParticleSystem.ParticleDataFlags)(profile.Flags | InterpColor | InterpScale),
