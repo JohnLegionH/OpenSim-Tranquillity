@@ -350,4 +350,118 @@ public class WeatherFallTests : OpenSimTestCase
         Frame();
         Assert.Null(last.OwnViewerParticles);
     }
+
+    // The viewer's particle flags (the LSL PSYS_PART_ values).
+    private const uint Wind = 8, FollowVelocity = 32, Emissive = 256;
+
+    /// <summary>
+    /// The particle data flags as the viewer reads them: a U32 at the start of the particle part of the block, which
+    /// ends with the age (2 bytes), two colours (8) and two scales (4). The library's reader takes only a byte of them.
+    /// </summary>
+    private static uint Flags(ScenePresence presence)
+    {
+        byte[] bytes = presence.OwnViewerParticles!;
+        return Utils.BytesToUInt(bytes, bytes.Length - 18);
+    }
+
+    /// <summary>The tallest avatar's feet below the avatar's position, which is where the particles are placed from.</summary>
+    private const double FeetBelow = 1.2;
+    private const double MetresBelowTheFeet = 1.0;
+    /// <summary>The viewer steps its particles by at most this long (LLViewerPartSim::updateSimulation clamps dt to 0.1 s).</summary>
+    private const double ViewerStep = 0.1;
+
+    /// <summary>
+    /// How far below its source a particle of this system is after its whole life, as the viewer steps it at its
+    /// slowest rate: position first, then velocity, from a start speed of zero. A particle with the wind flag also
+    /// loses a tenth of its speed each second to the region wind (LLViewerPartGroup::updateParticles).
+    /// </summary>
+    private static double LowestPoint(Primitive.ParticleSystem system, uint flags, out double highestStart)
+    {
+        highestStart = system.BurstRadius * Math.Cos(system.InnerAngle);
+        bool wind = (flags & Wind) != 0;
+        double z = highestStart, speed = 0;
+        for (int step = 0; step < (int)Math.Floor(system.PartMaxAge / ViewerStep); step++)
+        {
+            z += speed * ViewerStep;
+            speed = (wind ? speed * (1 - 0.1 * ViewerStep) : speed) + system.PartAcceleration.Z * ViewerStep;
+        }
+        return -z;
+    }
+
+    [Theory]
+    [InlineData("rain", 400)]
+    [InlineData("thunderstorm", 400)]
+    [InlineData("snow", 400)]
+    [InlineData("rain", 150)]
+    [InlineData("thunderstorm", 60)]
+    [InlineData("snow", 100)]
+    public void EveryParticle_ReachesAtLeastAMetreBelowTheAvatarsFeet(string name, int cap)
+    {
+        ScenePresence presence = Start(c => c.Set("precipitation_max_particles", cap.ToString()));
+
+        Preset(name);
+
+        Primitive.ParticleSystem system = Particles(presence);
+        double below = LowestPoint(system, Flags(presence), out double start);
+        Assert.True(start > 0, "it starts above the source");
+        Assert.True(below >= FeetBelow + MetresBelowTheFeet,
+            $"{name}: starts {start:F1} m up, ends {below:F1} m below the source, needs {FeetBelow + MetresBelowTheFeet:F1}");
+    }
+
+    [Theory]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    [InlineData("snow")]
+    public void TheParticleSystem_KeepsToTheViewersLimits(string name)
+    {
+        ScenePresence presence = Start();
+
+        Preset(name);
+
+        // LLPartData and LLPartSysData in the viewer's llpartdata.h/.cpp: age 0 to 30 s, acceleration within 100,
+        // scale at most 4, burst radius at most 50, bursts not closer than 0.01 s, a legacy block of at most 255 bytes.
+        byte[] bytes = presence.OwnViewerParticles!;
+        Primitive.ParticleSystem system = new(bytes, 0);
+        Assert.InRange(system.PartMaxAge, 0.1f, 30f);
+        Assert.InRange(Math.Abs(system.PartAcceleration.Z), 0f, 100f);
+        Assert.InRange(Math.Abs(system.PartAcceleration.X), 0f, 100f);
+        Assert.InRange(Math.Abs(system.PartAcceleration.Y), 0f, 100f);
+        Assert.True(system.PartStartScaleX <= 4f && system.PartStartScaleY <= 4f);
+        Assert.InRange(system.BurstRadius, 0f, 50f);
+        Assert.True(system.BurstRate >= 0.01f);
+        Assert.True(bytes.Length <= 255);
+        Assert.InRange(Alive(system), 1, 400 * 1.01); // the default cap of one avatar
+    }
+
+    [Theory]
+    [InlineData("rain")]
+    [InlineData("thunderstorm")]
+    public void RainStreaks_AreLongThickBrightAndLitUnderADarkSky(string name)
+    {
+        ScenePresence presence = Start();
+
+        Preset(name);
+
+        Primitive.ParticleSystem system = Particles(presence);
+        uint flags = Flags(presence);
+        Assert.True((flags & FollowVelocity) != 0, $"flags {flags}"); // aligned with the fall
+        Assert.True((flags & Emissive) != 0, $"flags {flags}");       // not lit by the sky, so not dark under it
+        Assert.True(system.PartStartScaleY >= 1.0f, $"length {system.PartStartScaleY}");
+        Assert.True(system.PartStartScaleX >= 0.06f, $"width {system.PartStartScaleX}");
+        Assert.True(system.PartStartColor.A >= 0.75f, $"alpha {system.PartStartColor.A}");
+        Assert.True(system.PartStartColor.R >= 0.75f && system.PartStartColor.G >= 0.75f && system.PartStartColor.B >= 0.85f);
+    }
+
+    [Fact]
+    public void SnowFlakes_AreLargeEnoughToSeeAtTenMetres_AndNotLitByTheSky()
+    {
+        ScenePresence presence = Start();
+
+        Preset("snow");
+
+        Primitive.ParticleSystem system = Particles(presence);
+        Assert.True((Flags(presence) & Emissive) != 0);
+        Assert.True(system.PartStartScaleX >= 0.15f, $"size {system.PartStartScaleX}");
+        Assert.True(system.PartStartColor.A >= 0.85f, $"alpha {system.PartStartColor.A}");
+    }
 }

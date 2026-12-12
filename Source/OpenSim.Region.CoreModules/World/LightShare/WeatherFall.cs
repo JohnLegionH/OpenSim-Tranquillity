@@ -49,8 +49,9 @@ internal sealed class WeatherFallSettings
 /// <para>
 /// The source is a cone around the avatar's up axis with a burst radius: new particles start on a cap of a sphere
 /// above the avatar and fall by acceleration (a source has no offset). They are not stopped by a roof, as no viewer
-/// particle is. The region's wind leans the fall: the viewer's own wind flag is a weak pull towards the wind, so the
-/// wind at the avatar is also added to the acceleration, and the system is sent again when it changes.
+/// particle is. The region's wind leans the fall: the wind at the avatar is added to the particles' horizontal
+/// acceleration, and the system is sent again when it changes. (The viewer's own wind flag is left off: it pulls a
+/// particle only weakly towards the wind and slows its fall.)
 /// </para>
 /// </summary>
 internal sealed class WeatherFall
@@ -62,16 +63,29 @@ internal sealed class WeatherFall
     private const float LeanStep = 0.1f;
 
     private sealed record Profile(
-        int PerBurst, float MaxAge, float Fall, float Lean, float Width, float Length, Vector3 Color, float Alpha, bool Fade);
+        int PerBurst, float MaxAge, float Fall, float Lean, float Width, float Length, Vector3 Color, float Alpha,
+        float Radius, float Cone, uint Flags);
 
-    // Rain: thin streaks that fall fast. A thunderstorm has more of them, darker and faster. Snow: round, slow, soft.
-    private static readonly Profile Rain = new(12, 1.15f, -20f, 0.9f, 0.03f, 0.6f, new Vector3(0.78f, 0.83f, 0.92f), 0.55f, false);
-    private static readonly Profile Storm = new(30, 1.0f, -26f, 0.9f, 0.03f, 0.75f, new Vector3(0.62f, 0.67f, 0.78f), 0.6f, false);
-    private static readonly Profile Snow = new(4, 7.5f, -0.55f, 0.06f, 0.12f, 0.12f, new Vector3(1f, 1f, 1f), 0.9f, true);
+    // The viewer's particle data flags (the LSL PSYS_PART_ values).
+    private const uint FollowVelocity = 32; // a streak lies along its fall
+    private const uint Emissive = 256;      // drawn at full brightness, not lit by the sky, so it shows under a dark one
 
-    private const float BurstRate = 0.1f;
-    private const float BurstRadius = 12f;
-    private const float ConeAngle = 0.7f; // about 40 degrees: a cap 9 to 12 m up and 8 m across
+    // Every size, age and angle below is a multiple of what the legacy particle block can hold (1/32 for a scale and an
+    // angle, 1/256 for an age, 1/128 for an acceleration), so what the viewer reads is what is written here.
+    //
+    // A particle starts Radius * cos(angle) above the avatar's position and falls Fall * age^2 / 2. The viewer steps a
+    // particle by up to 0.1 s, which loses about Fall * MaxAge * 0.05 of that; the wind flag is not set, as the
+    // viewer's pull towards the wind slows a particle by a tenth of its speed each second. The fall has to end more
+    // than a metre below the feet of the tallest avatar (about 1.2 m below its position); WeatherFallTests checks it.
+    //
+    // Rain: bright streaks along the fall, thick and long enough to read on a dark sky. A thunderstorm has more of
+    // them, faster and longer. Snow: flakes large enough to see across a street, falling slowly.
+    private static readonly Profile Rain = new(25, 1.25f, -24f, 0.9f, 0.0625f, 1.25f, new Vector3(0.85f, 0.9f, 1f), 0.8f, 12f, 1f, FollowVelocity | Emissive);
+    private static readonly Profile Storm = new(44, 1.125f, -30f, 0.9f, 0.0625f, 1.5f, new Vector3(0.8f, 0.85f, 0.95f), 0.85f, 12f, 1f, FollowVelocity | Emissive);
+    private static readonly Profile Snow = new(6, 8f, -0.35f, 0.06f, 0.1875f, 0.1875f, new Vector3(1f, 1f, 1f), 0.9f, 8f, 1f, Emissive);
+
+    /// <summary>A multiple of 1/256, as the block holds a rate in 8.8 fixed point; 0.1 would be read as 0.0977.</summary>
+    private const float BurstRate = 0.125f;
 
     private sealed class Listener
     {
@@ -194,7 +208,7 @@ internal sealed class WeatherFall
         if (perBurst < 1)
         {
             perBurst = 1;
-            rate = profile.MaxAge / maxParticles;
+            rate = MathF.Ceiling(profile.MaxAge / maxParticles * 256f) / 256f; // rounded up: never past the cap
         }
 
         var system = new Primitive.ParticleSystem
@@ -203,17 +217,17 @@ internal sealed class WeatherFall
             PartFlags = 0x02, // the angles are measured as the viewer's current definition has them
             Pattern = Primitive.ParticleSystem.SourcePattern.AngleCone,
             InnerAngle = 0f,
-            OuterAngle = ConeAngle,
-            BurstRadius = BurstRadius,
+            OuterAngle = profile.Cone,
+            BurstRadius = profile.Radius,
             BurstRate = rate,
             BurstPartCount = (byte)perBurst,
             BurstSpeedMin = 0f,
             BurstSpeedMax = 0f,
             PartMaxAge = profile.MaxAge,
             PartAcceleration = new Vector3(Lean(wind.X, profile), Lean(wind.Y, profile), profile.Fall),
-            PartDataFlags = (Primitive.ParticleSystem.ParticleDataFlags)(profile.Fade ? 8 | 1 : 8 | 32),
+            PartDataFlags = (Primitive.ParticleSystem.ParticleDataFlags)profile.Flags,
             PartStartColor = new Color4(profile.Color.X, profile.Color.Y, profile.Color.Z, profile.Alpha),
-            PartEndColor = new Color4(profile.Color.X, profile.Color.Y, profile.Color.Z, profile.Fade ? 0f : profile.Alpha),
+            PartEndColor = new Color4(profile.Color.X, profile.Color.Y, profile.Color.Z, profile.Alpha),
             PartStartScaleX = profile.Width,
             PartStartScaleY = profile.Length,
             PartEndScaleX = profile.Width,
