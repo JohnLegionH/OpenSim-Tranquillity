@@ -238,4 +238,46 @@ public class SchedulerThreadPriorityTests
         Assert.Equal(expected, s.Managed);
         if (OperatingSystem.IsWindows()) Assert.Equal(Win32Level(expected), s.Os);
     }
+
+    // ── The state-save thread follows the scheduler ──────────────────────────
+
+    private static ThreadPriority StateThreadPriority(StateManager m)
+    {
+        var f = typeof(StateManager).GetField("m_Thread", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.True(f != null, "StateManager has no m_Thread");
+        var t = (Thread)f!.GetValue(m)!;
+        Assert.True(t != null, "the state manager's thread was not started");
+        return t!.Priority;
+    }
+
+    /// <summary>
+    /// The thread that flushes script state to the database writes under a lock shared by every region in the process,
+    /// and a script start waits for it (LoadState drains pending writes). At a lower priority than the scheduler thread
+    /// that waits, it can be starved while holding the lock, so the two always have the same priority.
+    /// </summary>
+    [Theory]
+    [InlineData(null, ThreadPriority.Normal)]
+    [InlineData("Lowest", ThreadPriority.Lowest)]
+    [InlineData("BelowNormal", ThreadPriority.BelowNormal)]
+    [InlineData("Normal", ThreadPriority.Normal)]
+    [InlineData("AboveNormal", ThreadPriority.AboveNormal)]
+    [InlineData("Highest", ThreadPriority.Highest)]
+    [InlineData("Fastest", ThreadPriority.Normal)]
+    public void TheStateSaveThreadHasTheSchedulerThreadsPriority(string value, ThreadPriority expected)
+    {
+        using var h = new SchedulerHarness(cfg => { if (value is not null) cfg.Configs["InWorldz.Phlox"].Set(Key, value); });
+
+        Assert.Equal(expected, h.Engine.SchedulerThreadPriority);
+        Assert.Equal(h.Engine.SchedulerThreadPriority, StateThreadPriority(h.Engine.StateManager));
+    }
+
+    [Fact]
+    public void AStateManagerWithoutAnEngineUsesTheDefaultSchedulerPriority()
+    {
+        string dir = System.IO.Path.Combine(AppContext.BaseDirectory, "scheduler-priority");
+        System.IO.Directory.CreateDirectory(dir);
+        using var m = new StateManager(null, System.IO.Path.Combine(dir, Guid.NewGuid().ToString("N") + ".db"));
+        m.Start();
+        Assert.Equal(PhloxEngine.DefaultSchedulerThreadPriority, StateThreadPriority(m));
+    }
 }
