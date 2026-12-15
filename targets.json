@@ -377,7 +377,7 @@
     {
       "name": "weather-preset-persist",
       "repo": "JohnLegionH/OpenSim-Tranquillity",
-      "ref": "2df959ef023e2ff52fa0ac02bb2c3492688bb967",
+      "ref": "cc61b4c949bc99414b85dc62c76b99112112bab8",
       "baseline_repo": "",
       "baseline_ref": "",
       "checks": "general",
