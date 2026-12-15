@@ -145,7 +145,7 @@ public class FlotsamAssetCacheFileTests : OpenSimTestCase
         base.Dispose();
     }
 
-    private FlotsamAssetCache CreateCache(double? maxSizeMB = null)
+    private FlotsamAssetCache CreateCache(double? maxSizeMB = null, bool memory = false)
     {
         IConfigSource config = new IniConfigSource();
         config.AddConfig("Modules").Set("AssetCaching", "FlotsamAssetCache");
@@ -153,6 +153,8 @@ public class FlotsamAssetCacheFileTests : OpenSimTestCase
         assetConfig.Set("FileCacheEnabled", "true");
         assetConfig.Set("CacheDirectory", m_root);
         assetConfig.Set("FileCleanupTimer", "0");
+        if (memory)
+            assetConfig.Set("MemoryCacheEnabled", "true");
         if (maxSizeMB.HasValue)
             assetConfig.Set("MaxFileCacheSizeMB", maxSizeMB.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
@@ -331,6 +333,55 @@ public class FlotsamAssetCacheFileTests : OpenSimTestCase
         int firstKept = paths.FindIndex(File.Exists);
         Assert.True(firstKept > 0);
         Assert.All(paths.Skip(firstKept), p => Assert.True(File.Exists(p)));
+    }
+
+    // The next two tests serve the file from the memory cache. That path reads nothing from the disk, so
+    // whatever the file system itself records on a read cannot change the result: only the cache's own
+    // recording can.
+    private (FlotsamAssetCache Cache, string Used, string Other, AssetBase Held) PrepareMemoryServedFile(double? limitMB, DateTime usedWritten, DateTime otherWritten)
+    {
+        string used = WriteCurrentFile(NewId(), 2000, used: usedWritten);
+        string other = WriteCurrentFile(NewId(), 2000, used: otherWritten);
+        FlotsamAssetCache cache = CreateCache(limitMB is null ? null : MegabytesFor(SizeOf(new[] { used, other })) * limitMB, memory: true);
+        // The first read comes from the disk and fills the memory cache; then the file is set back to its old times
+        // and the throttle on recording is cleared, so what the second read does is all that shows.
+        AssetBase held = cache.Get(Path.GetFileName(used))!;
+        Assert.NotNull(held);
+        File.SetLastWriteTimeUtc(used, usedWritten);
+        File.SetLastAccessTimeUtc(used, usedWritten);
+        File.SetLastWriteTimeUtc(other, otherWritten);
+        File.SetLastAccessTimeUtc(other, otherWritten);
+        FlotsamAssetCache.ResetFileUseThrottle();
+        return (cache, used, other, held);
+    }
+
+    [Fact]
+    public void TrimToSizeLimit_FileWrittenEarlierButReadRecently_SurvivesOverFileWrittenLater()
+    {
+        DateTime now = DateTime.UtcNow;
+        // The limit is 90% of what is there, so one of the two files has to go.
+        (FlotsamAssetCache cache, string readRecently, string writtenLater, AssetBase held) =
+            PrepareMemoryServedFile(0.9, now.AddDays(-10), now.AddDays(-5));
+
+        Assert.NotNull(cache.Get(Path.GetFileName(readRecently)));
+        (int files, _) = cache.TrimToSizeLimit();
+
+        Assert.Equal(1, files);
+        Assert.True(File.Exists(readRecently), "the file that was read recently was removed");
+        Assert.False(File.Exists(writtenLater), "the file nobody read since it was written stayed");
+        GC.KeepAlive(held);
+    }
+
+    [Fact]
+    public void Get_NoLimitAndNoUpdateSetting_DoesNotChangeTheAccessTime()
+    {
+        DateTime old = DateTime.UtcNow.AddDays(-10);
+        (FlotsamAssetCache cache, string path, _, AssetBase held) = PrepareMemoryServedFile(null, old, old);
+
+        Assert.NotNull(cache.Get(Path.GetFileName(path)));
+
+        Assert.True(File.GetLastAccessTimeUtc(path) < old.AddMinutes(1), "a read changed the access time with no limit set");
+        GC.KeepAlive(held);
     }
 
     [Fact]

@@ -111,6 +111,14 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
 
     // Size limit of the file cache in bytes; 0 means no limit.
     private long m_MaxFileCacheSize;
+
+    /// <summary>
+    /// True when a file's last-access time is set by the cache itself when it serves the file: either
+    /// UpdateFileTimeOnCacheHit is on, or a size limit is set. The size limit removes the least recently
+    /// used files first and Windows often keeps no access time of its own, so without this it would
+    /// remove the oldest written files first.
+    /// </summary>
+    private bool m_trackFileUse;
     // The limit is checked about this often, and a pass that finds the cache over the limit removes files
     // until it is below this share of the limit, so the next files do not trigger another pass at once.
     private const int m_SizeCheckIntervalMs = 15 * 60 * 1000;
@@ -216,7 +224,8 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                     m_MaxFileCacheSize = maxSizeMB > 0 ? (long)(maxSizeMB * 1024 * 1024) : 0;
                 }
 
-                if(m_updateFileTimeOnCacheHit)
+                m_trackFileUse = (m_updateFileTimeOnCacheHit || m_MaxFileCacheSize > 0) && m_FileCacheEnabled;
+                if(m_trackFileUse)
                     m_lastFileAccessTimeChange = new ExpiringKey<string>(300000);
 
                 if(m_MemoryCacheEnabled)
@@ -541,6 +550,9 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
         }
     }
 
+    /// <summary>Forgets which files had their use recorded lately, so the next use of each is recorded again.</summary>
+    internal static void ResetFileUseThrottle() => m_lastFileAccessTimeChange?.Clear();
+
     private static void UpdateFileLastAccessTime(string filename)
     {
         try
@@ -646,7 +658,11 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             m_log.LogWarning($"[FLOTSAM ASSET CACHE]: Failed to get file {filename} for asset {id}: {e.Message}");
         }
 
-    return asset;
+        // Only with a size limit: UpdateFileTimeOnCacheHit has never recorded a use when the file itself is read.
+        if (asset is not null && m_MaxFileCacheSize > 0)
+            UpdateFileLastAccessTime(filename);
+
+        return asset;
     }
 
     private bool CheckFromFileCache(string id)
@@ -688,7 +704,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
         asset = GetFromWeakReference(id);
         if (asset is not null)
         {
-            if(m_updateFileTimeOnCacheHit)
+            if(m_trackFileUse)
                 UpdateFileLastAccessTime(GetFileName(id));
 
             if (m_MemoryCacheEnabled)
@@ -702,7 +718,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             if(asset is not null)
             {
                 UpdateWeakReference(id,asset);
-                if (m_updateFileTimeOnCacheHit)
+                if (m_trackFileUse)
                     UpdateFileLastAccessTime(GetFileName(id));
 
                 return true;
@@ -737,7 +753,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
         asset = GetFromWeakReference(id);
         if (asset != null)
         {
-            if (m_updateFileTimeOnCacheHit)
+            if (m_trackFileUse)
             {
                 string filename = GetFileName(id);
                 UpdateFileLastAccessTime(filename);
@@ -753,7 +769,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             if (asset != null)
             {
                 UpdateWeakReference(id, asset);
-                if (m_updateFileTimeOnCacheHit)
+                if (m_trackFileUse)
                 {
                     string filename = GetFileName(id);
                     UpdateFileLastAccessTime(filename);
@@ -785,7 +801,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
         AssetBase asset = GetFromWeakReference(id);
         if (asset is not null)
         {
-            if (m_updateFileTimeOnCacheHit)
+            if (m_trackFileUse)
                 UpdateFileLastAccessTime(GetFileName(id));
 
             if (m_MemoryCacheEnabled)
@@ -799,7 +815,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             if (asset is not null)
             {
                 UpdateWeakReference(id, asset);
-                if (m_updateFileTimeOnCacheHit)
+                if (m_trackFileUse)
                     UpdateFileLastAccessTime(GetFileName(id));
 
                 return asset;
