@@ -26,6 +26,7 @@
  */
 
 using System.Reflection;
+using System.Xml;
 using System.Xml.Serialization;
 using System.Text;
 using System.Timers;
@@ -108,12 +109,21 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
     private string m_CacheRoot;
     private const string m_FormatFolderName = "format2";
 
+    // Size limit of the file cache in bytes; 0 means no limit.
+    private long m_MaxFileCacheSize;
+    // The limit is checked about this often, and a pass that finds the cache over the limit removes files
+    // until it is below this share of the limit, so the next files do not trigger another pass at once.
+    private const int m_SizeCheckIntervalMs = 15 * 60 * 1000;
+    private const double m_SizeTrimTarget = 0.9;
+
     // Pause, in milliseconds, after each batch of files in the background passes, so they do not compete
     // with the region for the disk. Tests set it to 0.
     internal int PassThrottleMs { get; set; } = 60;
 
     private bool m_legacyPassStarted;
     private bool m_legacyPassRunning;
+    private bool m_sizePassRunning;
+    private System.Timers.Timer m_SizeCheckTimer;
     private volatile bool m_backgroundPassesStopped;
 
     private System.Timers.Timer m_CacheCleanTimer;
@@ -201,6 +211,9 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                     m_CacheDirectoryTierLen = assetConfig.GetInt("CacheDirectoryTierLength", m_CacheDirectoryTierLen);
 
                     m_CacheWarnAt = assetConfig.GetInt("CacheWarnAt", m_CacheWarnAt);
+
+                    double maxSizeMB = assetConfig.GetDouble("MaxFileCacheSizeMB", 0);
+                    m_MaxFileCacheSize = maxSizeMB > 0 ? (long)(maxSizeMB * 1024 * 1024) : 0;
                 }
 
                 if(m_updateFileTimeOnCacheHit)
@@ -315,6 +328,12 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
     private void StopBackgroundPasses()
     {
         m_backgroundPassesStopped = true;
+        if (m_SizeCheckTimer is not null)
+        {
+            m_SizeCheckTimer.Stop();
+            m_SizeCheckTimer.Close();
+            m_SizeCheckTimer = null;
+        }
     }
 
     public void RegionLoaded(Scene scene)
@@ -377,6 +396,35 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             WorkManager.RunInThreadPool(delegate { RemoveLegacyFiles(); }, null, "FlotsamLegacyCacheCleanup", false);
         }
 
+        if (m_MaxFileCacheSize > 0 && m_SizeCheckTimer is null)
+        {
+            // The first check comes a minute after the region loads, later ones follow the usual interval.
+            m_SizeCheckTimer = new System.Timers.Timer(60000) { AutoReset = false };
+            m_SizeCheckTimer.Elapsed += SizeCheckElapsed;
+            m_SizeCheckTimer.Start();
+        }
+
+    }
+
+    private void SizeCheckElapsed(object source, ElapsedEventArgs e)
+    {
+        try
+        {
+            TrimToSizeLimit();
+        }
+        catch (Exception ex)
+        {
+            m_log.LogWarning($"[FLOTSAM ASSET CACHE]: Cache size check failed: {ex.Message}");
+        }
+
+        lock (timerLock)
+        {
+            if (m_SizeCheckTimer is not null && !m_backgroundPassesStopped)
+            {
+                m_SizeCheckTimer.Interval = m_SizeCheckIntervalMs;
+                m_SizeCheckTimer.Start();
+            }
+        }
     }
 
     private void ProcessWrites(object o)
@@ -1109,7 +1157,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
     /// </summary>
     /// <param name="dir"></param>
     /// <returns></returns>
-    private int GetFileCacheCount(string dir)
+    private int GetFileCacheCount(string dir, ref long bytes)
     {
         try
         {
@@ -1117,7 +1165,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             int cooldown = 0;
             foreach (string subdir in Directory.GetDirectories(dir))
             {
-                count += GetFileCacheCount(subdir);
+                count += GetFileCacheCount(subdir, ref bytes);
                 ++cooldown;
                 if(cooldown > 50)
                 {
@@ -1125,7 +1173,12 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                     cooldown = 0;
                 }
             }
-            return count + Directory.GetFiles(dir).Length;
+            foreach (FileInfo fi in new DirectoryInfo(dir).EnumerateFiles())
+            {
+                ++count;
+                bytes += fi.Length;
+            }
+            return count;
         }
         catch
         {
@@ -1454,6 +1507,153 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
         return false;
     }
 
+    private enum CachedFileKind { Removable, Protected, Unreadable, Gone }
+
+    /// <summary>
+    /// Reads the Local and Temporary flags from a cache file without loading its data. Such an asset exists
+    /// only in this region's cache, so the asset service could not give it back once removed.
+    /// </summary>
+    private static CachedFileKind ClassifyCachedFile(string file)
+    {
+        try
+        {
+            using FileStream fs = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            XmlReaderSettings settings = new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+            using XmlReader xr = XmlReader.Create(fs, settings);
+
+            if (xr.MoveToContent() != XmlNodeType.Element || xr.LocalName != "AssetBase")
+                return CachedFileKind.Unreadable;
+            if (xr.IsEmptyElement)
+                return CachedFileKind.Removable;
+
+            int rootDepth = xr.Depth;
+            bool local = false, temporary = false;
+            xr.Read();
+            while (!xr.EOF && xr.Depth > rootDepth)
+            {
+                if (xr.NodeType != XmlNodeType.Element)
+                    xr.Read();
+                else if (xr.LocalName == "Local")
+                    local = xr.ReadElementContentAsBoolean();
+                else if (xr.LocalName == "Temporary")
+                    temporary = xr.ReadElementContentAsBoolean();
+                else
+                    xr.Skip(); // streams past the asset data
+            }
+            return local || temporary ? CachedFileKind.Protected : CachedFileKind.Removable;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return CachedFileKind.Gone; // another region or process sharing the folder removed it
+        }
+        catch
+        {
+            return CachedFileKind.Unreadable;
+        }
+    }
+
+    /// <summary>
+    /// When MaxFileCacheSizeMB is set and the file cache is over it, removes the least recently used files
+    /// until the cache is below 90% of the limit. Local and Temporary assets, and files that cannot be read
+    /// to tell, are kept. It does not look at the scenes.
+    /// </summary>
+    /// <returns>The number of files removed and the bytes they held.</returns>
+    internal (int Files, long Bytes) TrimToSizeLimit()
+    {
+        if (m_MaxFileCacheSize <= 0 || !m_FileCacheEnabled)
+            return (0, 0);
+
+        lock (timerLock)
+        {
+            if (m_sizePassRunning)
+                return (0, 0);
+            m_sizePassRunning = true;
+        }
+
+        int removedFiles = 0;
+        long removedBytes = 0;
+        try
+        {
+            if (!Directory.Exists(m_CacheDirectory))
+                return (0, 0);
+
+            // Files in the tier folders; a file's use is its newest access or write time, because
+            // last-access times are not kept on every file system.
+            List<(string Path, long Length, DateTime Used)> candidates = new();
+            long total = 0;
+            int cooldown = 0;
+            foreach (FileInfo fi in new DirectoryInfo(m_CacheDirectory).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                if (m_backgroundPassesStopped)
+                    return (0, 0);
+                total += fi.Length;
+                if (!string.Equals(fi.DirectoryName, m_CacheDirectory, StringComparison.OrdinalIgnoreCase))
+                    candidates.Add((fi.FullName, fi.Length, fi.LastAccessTimeUtc > fi.LastWriteTimeUtc ? fi.LastAccessTimeUtc : fi.LastWriteTimeUtc));
+                PassPause(ref cooldown, 500);
+            }
+
+            if (total <= m_MaxFileCacheSize)
+                return (0, 0);
+
+            long target = (long)(m_MaxFileCacheSize * m_SizeTrimTarget);
+            long startSize = total;
+            candidates.Sort((a, b) => a.Used.CompareTo(b.Used));
+
+            int kept = 0;
+            foreach (var c in candidates)
+            {
+                if (total <= target || m_backgroundPassesStopped)
+                    break;
+
+                string id = Path.GetFileName(c.Path);
+                bool writing;
+                lock (m_CurrentlyWriting)
+                    writing = m_CurrentlyWriting.Contains(c.Path);
+                if (writing || m_defaultAssets.Contains(id))
+                    continue;
+
+                // Only a file about to be removed is opened.
+                CachedFileKind kind = ClassifyCachedFile(c.Path);
+                if (kind == CachedFileKind.Gone)
+                {
+                    total -= c.Length; // it no longer counts towards the size
+                    continue;
+                }
+                if (kind != CachedFileKind.Removable)
+                {
+                    ++kept;
+                    continue;
+                }
+
+                try
+                {
+                    File.Delete(c.Path);
+                    total -= c.Length;
+                    removedBytes += c.Length;
+                    ++removedFiles;
+                    lock (weakAssetReferencesLock)
+                        weakAssetReferences.Remove(id);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+
+                PassPause(ref cooldown, 20);
+            }
+
+            m_log.LogInformation(
+                $"[FLOTSAM ASSET CACHE]: Cache size {startSize / 1048576.0:0.0} MB was over the limit of {m_MaxFileCacheSize / 1048576.0:0.0} MB; removed {removedFiles} least recently used files ({removedBytes} bytes), now {total / 1048576.0:0.0} MB, kept {kept} local or temporary or unreadable files");
+            if (total > m_MaxFileCacheSize)
+                m_log.LogWarning("[FLOTSAM ASSET CACHE]: The cache is still over its size limit; the rest are local or temporary assets, which stay.");
+        }
+        catch (DirectoryNotFoundException) { }
+        finally
+        {
+            lock (timerLock)
+                m_sizePassRunning = false;
+        }
+        return (removedFiles, removedBytes);
+    }
+
     /// <summary>
     /// Deletes all cache contents
     /// </summary>
@@ -1560,8 +1760,14 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                             else
                             {
                                 con.Output("[FLOTSAM ASSET CACHE] counting file cache assets");
-                                int fileCount = GetFileCacheCount(m_CacheDirectory);
-                                con.Output("[FLOTSAM ASSET CACHE]   File Cache: {0} assets", fileCount);
+                                long fileBytes = 0;
+                                int fileCount = GetFileCacheCount(m_CacheDirectory, ref fileBytes);
+                                con.Output("[FLOTSAM ASSET CACHE]   File Cache: {0} assets, {1:0.0} MB", fileCount, fileBytes / 1048576.0);
+                                if (m_MaxFileCacheSize > 0)
+                                    con.Output("[FLOTSAM ASSET CACHE]   File Cache size limit: {0:0.0} MB ({1:0.0}% used)",
+                                        m_MaxFileCacheSize / 1048576.0, 100.0 * fileBytes / m_MaxFileCacheSize);
+                                else
+                                    con.Output("[FLOTSAM ASSET CACHE]   File Cache size limit: none");
                             }
                         }
                         else

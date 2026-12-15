@@ -294,4 +294,115 @@ public class FlotsamAssetCacheFileTests : OpenSimTestCase
         Assert.InRange(r1.Files + r2.Files, 60, 120);
         Assert.Empty(Directory.GetDirectories(m_root));
     }
+
+    private static long SizeOf(IEnumerable<string> paths) => paths.Where(File.Exists).Sum(p => new FileInfo(p).Length);
+
+    /// <summary>Writes count files of about the same size; the first is the least recently used.</summary>
+    private List<string> WriteCurrentFilesOldestFirst(int count, bool local = false, bool temporary = false)
+    {
+        List<string> paths = new();
+        DateTime start = DateTime.UtcNow.AddDays(-10);
+        for (int i = 0; i < count; ++i)
+            paths.Add(WriteCurrentFile(NewId(), 2000, local, temporary, start.AddHours(i)));
+        return paths;
+    }
+
+    private static double MegabytesFor(long bytes) => bytes / 1048576.0;
+
+    [Fact]
+    public void TrimToSizeLimit_OverTheLimit_RemovesLeastRecentlyUsedUntilBelowNinetyPercent()
+    {
+        List<string> paths = WriteCurrentFilesOldestFirst(20);
+        long total = SizeOf(paths);
+        long fileSize = total / 20;
+        // The limit is 80% of what is there, so the target is 72% of it.
+        double limitMB = MegabytesFor(total) * 0.8;
+        long limit = (long)(limitMB * 1048576);
+        FlotsamAssetCache cache = CreateCache(limitMB);
+
+        (int files, long bytes) = cache.TrimToSizeLimit();
+
+        long left = SizeOf(paths);
+        Assert.True(left <= limit * 0.9, $"{left} bytes left, over the 90% line of {limit}");
+        Assert.True(left > limit * 0.9 - fileSize, "more was removed than needed");
+        Assert.Equal(total - left, bytes);
+        Assert.Equal(paths.Count(p => !File.Exists(p)), files);
+        // What went is the oldest run: no file is gone while an older one stays.
+        int firstKept = paths.FindIndex(File.Exists);
+        Assert.True(firstKept > 0);
+        Assert.All(paths.Skip(firstKept), p => Assert.True(File.Exists(p)));
+    }
+
+    [Fact]
+    public void TrimToSizeLimit_LocalAndTemporaryAssets_Survive()
+    {
+        string oldestLocal = WriteCurrentFile(NewId(), 2000, local: true, used: DateTime.UtcNow.AddDays(-30));
+        string oldestTemporary = WriteCurrentFile(NewId(), 2000, temporary: true, used: DateTime.UtcNow.AddDays(-29));
+        List<string> ordinary = WriteCurrentFilesOldestFirst(10);
+        string garbage = WriteRaw(Path.Combine(m_root, "format2", "abc", NewId()), new byte[] { 1, 2, 3, 4 });
+        File.SetLastWriteTimeUtc(garbage, DateTime.UtcNow.AddDays(-28));
+        File.SetLastAccessTimeUtc(garbage, DateTime.UtcNow.AddDays(-28));
+        // A limit so low that every file would have to go.
+        FlotsamAssetCache cache = CreateCache(0.00001);
+
+        (int files, _) = cache.TrimToSizeLimit();
+
+        Assert.Equal(10, files);
+        Assert.All(ordinary, p => Assert.False(File.Exists(p)));
+        Assert.True(File.Exists(oldestLocal));
+        Assert.True(File.Exists(oldestTemporary));
+        // A file that cannot be read to tell is kept as well.
+        Assert.True(File.Exists(garbage));
+    }
+
+    [Fact]
+    public void TrimToSizeLimit_NoLimit_RemovesNothing()
+    {
+        List<string> paths = WriteCurrentFilesOldestFirst(10);
+        FlotsamAssetCache cache = CreateCache();
+
+        (int files, long bytes) = cache.TrimToSizeLimit();
+
+        Assert.Equal(0, files);
+        Assert.Equal(0, bytes);
+        Assert.All(paths, p => Assert.True(File.Exists(p)));
+    }
+
+    [Fact]
+    public void TrimToSizeLimit_UnderTheLimit_RemovesNothing()
+    {
+        List<string> paths = WriteCurrentFilesOldestFirst(10);
+        FlotsamAssetCache cache = CreateCache(MegabytesFor(SizeOf(paths)) * 2);
+
+        (int files, _) = cache.TrimToSizeLimit();
+
+        Assert.Equal(0, files);
+        Assert.All(paths, p => Assert.True(File.Exists(p)));
+    }
+
+    [Fact]
+    public void TrimToSizeLimit_TwoCachesOnOneFolder_BothFinishAndTheLimitHolds()
+    {
+        List<string> paths = WriteCurrentFilesOldestFirst(60);
+        long total = SizeOf(paths);
+        double limitMB = MegabytesFor(total) * 0.5;
+        FlotsamAssetCache first = CreateCache(limitMB);
+        FlotsamAssetCache second = CreateCache(limitMB);
+
+        Exception? error = null;
+        try
+        {
+            System.Threading.Tasks.Parallel.Invoke(
+                () => first.TrimToSizeLimit(),
+                () => second.TrimToSizeLimit());
+        }
+        catch (Exception e)
+        {
+            error = e;
+        }
+
+        Assert.Null(error);
+        Assert.True(SizeOf(paths) <= limitMB * 1048576 * 0.9);
+        Assert.True(File.Exists(paths[^1]));
+    }
 }
