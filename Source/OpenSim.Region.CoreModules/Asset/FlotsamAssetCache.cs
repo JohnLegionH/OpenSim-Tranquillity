@@ -103,6 +103,19 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
     private static int m_CacheDirectoryTierLen = 3;
     private static int m_CacheWarnAt = 30000;
 
+    // The configured cache folder. The cache itself lives in its "format2" subfolder; files written by
+    // older builds stay in this parent folder.
+    private string m_CacheRoot;
+    private const string m_FormatFolderName = "format2";
+
+    // Pause, in milliseconds, after each batch of files in the background passes, so they do not compete
+    // with the region for the disk. Tests set it to 0.
+    internal int PassThrottleMs { get; set; } = 60;
+
+    private bool m_legacyPassStarted;
+    private bool m_legacyPassRunning;
+    private volatile bool m_backgroundPassesStopped;
+
     private System.Timers.Timer m_CacheCleanTimer;
 
     private IAssetService m_AssetService;
@@ -159,12 +172,13 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                     m_FileCacheEnabled = assetConfig.GetBoolean("FileCacheEnabled", m_FileCacheEnabled);
                     m_CacheDirectory = assetConfig.GetString("CacheDirectory", m_CacheDirectory);
                     m_CacheDirectory = Path.GetFullPath(m_CacheDirectory);
+                    m_CacheRoot = m_CacheDirectory;
 
                     // Use a format-versioned subdirectory so legacy BinaryFormatter
                     // cache files written by older builds are never read by the new
                     // XML reader. Old files stay in the parent dir (harmless) and can
                     // be deleted manually; the cache simply regenerates here.
-                    m_CacheDirectory = Path.Combine(m_CacheDirectory, "format2");
+                    m_CacheDirectory = Path.Combine(m_CacheDirectory, m_FormatFolderName);
 
                     m_MemoryCacheEnabled = assetConfig.GetBoolean("MemoryCacheEnabled", m_MemoryCacheEnabled);
                     m_MemoryExpiration = assetConfig.GetDouble("MemoryCacheTimeout", m_MemoryExpiration);
@@ -222,6 +236,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                 MainConsole.Instance.Commands.AddCommand("Assets", true, "fcache clear",  "fcache clear [file] [memory]", "Remove all assets in the cache.  If file or memory is specified then only this cache is cleared.", HandleConsoleCommand);
                 MainConsole.Instance.Commands.AddCommand("Assets", true, "fcache clearnegatives",  "fcache clearnegatives", "Remove cache of assets previously not found in services.", HandleConsoleCommand);
                 MainConsole.Instance.Commands.AddCommand("Assets", true, "fcache assets", "fcache assets", "Attempt a deep scan and cache of all assets in all scenes", HandleConsoleCommand);
+                MainConsole.Instance.Commands.AddCommand("Assets", true, "fcache removelegacy", "fcache removelegacy", "Remove cache files written by older builds in the old format, which are no longer read", HandleConsoleCommand);
                 MainConsole.Instance.Commands.AddCommand("Assets", true, "fcache expire", "fcache expire <datetime(mm/dd/YYYY)>", "Purge cached assets older than the specified date/time", HandleConsoleCommand);
                 if (!string.IsNullOrWhiteSpace(m_assetLoader))
                 {
@@ -243,6 +258,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             lock (timerLock)
             {
                 m_cleanupRunning = false;
+                StopBackgroundPasses();
                 if (m_timerRunning)
                 {
                     m_timerRunning = false;
@@ -278,6 +294,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                 if(m_Scenes.Count <= 0)
                 {
                     m_cleanupRunning = false;
+                    StopBackgroundPasses();
                     if (m_timerRunning)
                     {
                         m_timerRunning = false;
@@ -292,6 +309,12 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                 }
             }
         }
+    }
+
+    // Called with timerLock held.
+    private void StopBackgroundPasses()
+    {
+        m_backgroundPassesStopped = true;
     }
 
     public void RegionLoaded(Scene scene)
@@ -320,6 +343,9 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                     m_assetFileWriteWorker = new ObjectJobEngine(ProcessWrites, "FloatsamCacheWriter", 1000, 1);
                 }
 
+                if (m_FileCacheEnabled)
+                    StartBackgroundPasses();
+
                 if (!string.IsNullOrWhiteSpace(m_assetLoader) && scene.RegionInfo.RegionID == m_Scenes[0].RegionInfo.RegionID)
                 {
                     IAssetLoader assetLoader = ServerUtils.LoadPlugin<IAssetLoader>(m_assetLoader, Array.Empty<object>());
@@ -338,6 +364,19 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                 }
             }
         }
+    }
+
+    // Called with timerLock held, once a region has loaded.
+    private void StartBackgroundPasses()
+    {
+        m_backgroundPassesStopped = false;
+
+        if (!m_legacyPassStarted)
+        {
+            m_legacyPassStarted = true;
+            WorkManager.RunInThreadPool(delegate { RemoveLegacyFiles(); }, null, "FlotsamLegacyCacheCleanup", false);
+        }
+
     }
 
     private void ProcessWrites(object o)
@@ -1261,6 +1300,160 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
         return gatheredids;
     }
 
+    // First bytes of a .NET BinaryFormatter stream: record type 0 (header), root id 1, header id -1,
+    // major version 1, minor version 0 (MS-NRBF 2.6.1). Builds before the XML cache wrote files like this.
+    private static readonly byte[] m_binaryFormatterHeader =
+        { 0, 1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 1, 0, 0, 0, 0, 0, 0, 0 };
+
+    private void PassPause(ref int cooldown, int batch)
+    {
+        if (++cooldown >= batch)
+        {
+            cooldown = 0;
+            if (PassThrottleMs > 0)
+                Thread.Sleep(PassThrottleMs);
+        }
+    }
+
+    private static bool IsTierFolderName(string name)
+    {
+        if (name.Length < 1 || name.Length > 4)
+            return false;
+        foreach (char c in name)
+        {
+            if (!Uri.IsHexDigit(c))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Removes the cache files that older builds wrote in the configured cache folder, outside the
+    /// format2 subfolder. Nothing reads them since the cache moved to format2. A file goes only if it is
+    /// in a tier folder (a folder named with 1 to 4 hex digits, possibly nested), its name is an asset id
+    /// and its content starts with the BinaryFormatter stream header. A folder goes only when removing
+    /// files from it left it empty. Safe to run in several regions or processes sharing the folder: a file
+    /// or folder another one removed first is skipped.
+    /// </summary>
+    /// <returns>The number of files removed and the bytes they held.</returns>
+    internal (int Files, long Bytes) RemoveLegacyFiles()
+    {
+        lock (timerLock)
+        {
+            if (m_legacyPassRunning)
+                return (0, 0);
+            m_legacyPassRunning = true;
+        }
+
+        int files = 0;
+        long bytes = 0;
+        try
+        {
+            // Without the format2 subfolder the configured folder is the cache itself: nothing is legacy.
+            if (string.IsNullOrEmpty(m_CacheRoot) || m_CacheRoot == m_CacheDirectory || !Directory.Exists(m_CacheRoot))
+                return (0, 0);
+
+            int cooldown = 0;
+            foreach (string dir in Directory.EnumerateDirectories(m_CacheRoot))
+            {
+                if (m_backgroundPassesStopped)
+                    break;
+                string name = Path.GetFileName(dir);
+                if (name == m_FormatFolderName || !IsTierFolderName(name))
+                    continue;
+                RemoveLegacyFilesIn(dir, ref files, ref bytes, ref cooldown);
+            }
+            m_log.LogInformation($"[FLOTSAM ASSET CACHE]: Removed {files} old-format cache files ({bytes} bytes) from {m_CacheRoot}");
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning($"[FLOTSAM ASSET CACHE]: Could not finish removing old-format cache files from {m_CacheRoot}: {e.Message}");
+        }
+        finally
+        {
+            lock (timerLock)
+                m_legacyPassRunning = false;
+        }
+        return (files, bytes);
+    }
+
+    // Returns true if it removed something from dir or below it.
+    private bool RemoveLegacyFilesIn(string dir, ref int files, ref long bytes, ref int cooldown)
+    {
+        bool removedAny = false;
+        try
+        {
+            foreach (string sub in Directory.EnumerateDirectories(dir))
+            {
+                if (m_backgroundPassesStopped)
+                    return removedAny;
+                if (IsTierFolderName(Path.GetFileName(sub)) && RemoveLegacyFilesIn(sub, ref files, ref bytes, ref cooldown))
+                    removedAny = true;
+            }
+
+            foreach (string file in Directory.EnumerateFiles(dir))
+            {
+                if (m_backgroundPassesStopped)
+                    return removedAny;
+
+                if (!Guid.TryParseExact(Path.GetFileName(file), "D", out _))
+                    continue;
+
+                PassPause(ref cooldown, 20);
+                if (TryRemoveIfBinaryFormatter(file, out long length))
+                {
+                    ++files;
+                    bytes += length;
+                    removedAny = true;
+                }
+            }
+
+            if (removedAny)
+            {
+                try
+                {
+                    Directory.Delete(dir); // fails, and leaves the folder, if anything is still in it
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // another region or process sharing the folder removed it first
+        }
+        catch (Exception e)
+        {
+            m_log.LogWarning($"[FLOTSAM ASSET CACHE]: Could not clean old-format files in {dir}: {e.Message}");
+        }
+        return removedAny;
+    }
+
+    private static bool TryRemoveIfBinaryFormatter(string file, out long length)
+    {
+        length = 0;
+        try
+        {
+            // Delete sharing lets another process that also removes it get through while we hold it open.
+            using (FileStream fs = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                if (fs.Length < m_binaryFormatterHeader.Length)
+                    return false;
+                Span<byte> head = stackalloc byte[17];
+                if (fs.Read(head) != head.Length || !head.SequenceEqual(m_binaryFormatterHeader))
+                    return false;
+                length = fs.Length;
+            }
+            File.Delete(file);
+            return true;
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return false;
+    }
+
     /// <summary>
     /// Deletes all cache contents
     /// </summary>
@@ -1586,6 +1779,18 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
                         con.Output("File cache not active, not clearing.");
 
                     break;
+                case "removelegacy":
+                    if (!m_FileCacheEnabled)
+                    {
+                        con.Output("File cache not active, nothing to remove.");
+                        break;
+                    }
+                    WorkManager.RunInThreadPool(delegate
+                    {
+                        (int files, long bytes) = RemoveLegacyFiles();
+                        con.Output("Removed {0} old-format cache files, {1} bytes.", files, bytes);
+                    }, null, "FlotsamLegacyCacheCleanup", false);
+                    break;
                 case "cachedefaultassets":
                     HandleLoadDefaultAssets();
                     break;
@@ -1603,6 +1808,7 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             con.Output("fcache expire <datetime> - Purge assets older than the specified date & time");
             con.Output("fcache clear [file] [memory] - Remove cached assets");
             con.Output("fcache status - Display cache status");
+            con.Output("fcache removelegacy - Remove cache files written by older builds in the old format");
             con.Output("fcache cachedefaultassets - loads default assets to cache replacing existent ones, this may override grid assets. Use with care");
             con.Output("fcache deletedefaultassets - deletes default local assets from cache so they can be refreshed from grid");
         }

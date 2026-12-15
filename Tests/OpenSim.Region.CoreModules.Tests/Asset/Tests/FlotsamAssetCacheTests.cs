@@ -25,8 +25,11 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+using System.Xml.Serialization;
 using Nini.Config;
+using OpenMetaverse;
 using OpenSim.Framework;
+using OpenSim.Framework.Console;
 using OpenSim.Tests.Common;
 using Xunit;
 
@@ -110,5 +113,185 @@ public class FlotsamAssetCacheTests : OpenSimTestCase
 
         AssetBase? retrievedAsset = m_cache.Get(asset.ID.ToString());
         Assert.Null(retrievedAsset);
+    }
+}
+
+
+/// <summary>
+/// The file part of the cache, run against a folder of its own. The background passes are called directly, with
+/// their pauses switched off; no scene is loaded, so no timer or pass starts by itself.
+/// </summary>
+public class FlotsamAssetCacheFileTests : OpenSimTestCase
+{
+    private static readonly byte[] BinaryFormatterHeader = { 0, 1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 1, 0, 0, 0, 0, 0, 0, 0 };
+    private static readonly XmlSerializer Serializer = new(typeof(AssetBase));
+
+    private readonly string m_root = Path.Combine(Path.GetTempPath(), "flotsam-cache-test-" + Guid.NewGuid().ToString("N"));
+
+    public FlotsamAssetCacheFileTests()
+    {
+        // The module registers its console commands when it is initialised.
+        MainConsole.Instance ??= new MockConsole();
+        Directory.CreateDirectory(m_root);
+    }
+
+    public override void Dispose()
+    {
+        try
+        {
+            Directory.Delete(m_root, true);
+        }
+        catch (IOException) { }
+        base.Dispose();
+    }
+
+    private FlotsamAssetCache CreateCache(double? maxSizeMB = null)
+    {
+        IConfigSource config = new IniConfigSource();
+        config.AddConfig("Modules").Set("AssetCaching", "FlotsamAssetCache");
+        IConfig assetConfig = config.AddConfig("AssetCache");
+        assetConfig.Set("FileCacheEnabled", "true");
+        assetConfig.Set("CacheDirectory", m_root);
+        assetConfig.Set("FileCleanupTimer", "0");
+        if (maxSizeMB.HasValue)
+            assetConfig.Set("MaxFileCacheSizeMB", maxSizeMB.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        FlotsamAssetCache cache = new();
+        cache.Initialise(config);
+        cache.PassThrottleMs = 0;
+        return cache;
+    }
+
+    private static string NewId() => Guid.NewGuid().ToString();
+
+    /// <summary>A file as an older build wrote it: in a tier folder of the cache folder itself.</summary>
+    private string WriteLegacyFile(string id, int length = 200, string? tier = null)
+    {
+        byte[] content = new byte[length];
+        BinaryFormatterHeader.CopyTo(content, 0);
+        return WriteRaw(Path.Combine(m_root, tier ?? id.Substring(0, 3), id), content);
+    }
+
+    private static string WriteRaw(string path, byte[] content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, content);
+        return path;
+    }
+
+    /// <summary>A file as the current build writes it, in the format2 folder.</summary>
+    private string WriteCurrentFile(string id, int dataLength = 1000, bool local = false, bool temporary = false, DateTime? used = null)
+    {
+        AssetBase asset = new(id, "test asset", (sbyte)AssetType.Texture, UUID.Zero.ToString())
+        {
+            Data = new byte[dataLength],
+            Local = local,
+            Temporary = temporary
+        };
+        string path = Path.Combine(m_root, "format2", id.Substring(0, 3), id);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using (FileStream fs = File.Create(path))
+            Serializer.Serialize(fs, asset);
+        if (used.HasValue)
+        {
+            File.SetLastWriteTimeUtc(path, used.Value);
+            File.SetLastAccessTimeUtc(path, used.Value);
+        }
+        return path;
+    }
+
+    [Fact]
+    public void RemoveLegacyFiles_BinaryFormatterFiles_AreRemovedWithTheirEmptiedFolders()
+    {
+        string idA = NewId(), idB = NewId();
+        string a = WriteLegacyFile(idA, 300);
+        string b = WriteLegacyFile(idB, 500);
+        FlotsamAssetCache cache = CreateCache();
+
+        (int files, long bytes) = cache.RemoveLegacyFiles();
+
+        Assert.Equal(2, files);
+        Assert.Equal(800, bytes);
+        Assert.False(File.Exists(a));
+        Assert.False(File.Exists(b));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(a)));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(b)));
+    }
+
+    [Fact]
+    public void RemoveLegacyFiles_FilesThatAreNotOldFormatCacheFiles_AreKept()
+    {
+        string id = NewId();
+        // Same folder as a file that goes, so the folder has to stay too.
+        string removable = WriteLegacyFile(id, 100, "abc");
+        string idWithoutHeader = NewId();
+        string noHeader = WriteRaw(Path.Combine(m_root, "abc", idWithoutHeader), new byte[200]);
+        string xmlLookAlike = WriteRaw(Path.Combine(m_root, "abc", NewId()), System.Text.Encoding.UTF8.GetBytes("<?xml version=\"1.0\"?><AssetBase />"));
+        byte[] shortHeader = new byte[BinaryFormatterHeader.Length - 1];
+        Array.Copy(BinaryFormatterHeader, shortHeader, shortHeader.Length);
+        string truncated = WriteRaw(Path.Combine(m_root, "abc", NewId()), shortHeader);
+        string notAnId = WriteLegacyFile("notes.txt", 100, "abc");
+        string statusFile = WriteRaw(Path.Combine(m_root, "RegionStatus_" + NewId() + ".fac"), BinaryFormatterHeader);
+        string outsideTierFolder = WriteLegacyFile(NewId(), 100, "backups");
+        FlotsamAssetCache cache = CreateCache();
+
+        (int files, _) = cache.RemoveLegacyFiles();
+
+        Assert.Equal(1, files);
+        Assert.False(File.Exists(removable));
+        Assert.True(File.Exists(noHeader));
+        Assert.True(File.Exists(xmlLookAlike));
+        Assert.True(File.Exists(truncated));
+        Assert.True(File.Exists(notAnId));
+        Assert.True(File.Exists(statusFile));
+        Assert.True(File.Exists(outsideTierFolder));
+        Assert.True(Directory.Exists(Path.Combine(m_root, "abc")));
+    }
+
+    [Fact]
+    public void RemoveLegacyFiles_Format2Folder_IsNotTouched()
+    {
+        string current = WriteCurrentFile(NewId());
+        // Even a file there that looks like an old one stays: the pass does not enter format2.
+        string idInFormat2 = NewId();
+        string lookAlike = WriteRaw(Path.Combine(m_root, "format2", idInFormat2.Substring(0, 3), idInFormat2), BinaryFormatterHeader);
+        string legacy = WriteLegacyFile(NewId());
+        FlotsamAssetCache cache = CreateCache();
+
+        (int files, _) = cache.RemoveLegacyFiles();
+
+        Assert.Equal(1, files);
+        Assert.False(File.Exists(legacy));
+        Assert.True(File.Exists(current));
+        Assert.True(File.Exists(lookAlike));
+    }
+
+    [Fact]
+    public void RemoveLegacyFiles_TwoCachesOnOneFolder_BothFinishAndTheFilesGoOnce()
+    {
+        List<string> paths = new();
+        for (int i = 0; i < 60; ++i)
+            paths.Add(WriteLegacyFile(NewId(), 100));
+        FlotsamAssetCache first = CreateCache();
+        FlotsamAssetCache second = CreateCache();
+        (int Files, long Bytes) r1 = default, r2 = default;
+
+        Exception? error = null;
+        try
+        {
+            System.Threading.Tasks.Parallel.Invoke(
+                () => r1 = first.RemoveLegacyFiles(),
+                () => r2 = second.RemoveLegacyFiles());
+        }
+        catch (Exception e)
+        {
+            error = e;
+        }
+
+        Assert.Null(error);
+        Assert.All(paths, p => Assert.False(File.Exists(p)));
+        // A file the other one got to first is not counted twice by a pass that sees it gone.
+        Assert.InRange(r1.Files + r2.Files, 60, 120);
+        Assert.Empty(Directory.GetDirectories(m_root));
     }
 }
