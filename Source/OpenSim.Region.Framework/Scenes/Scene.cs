@@ -6882,7 +6882,7 @@ Environment.Exit(1);
 
     public void TimerWatchdog(object sender, ElapsedEventArgs e)
     {
-        // CheckHeartbeat starts a scene whose frame loop has stopped, which a closed scene must not do.
+        // The scene is closed: the handler has nothing to do. Its heartbeat check and health report are for a running scene.
         if (m_timersClosed)
             return;
 
