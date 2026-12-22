@@ -2033,15 +2033,10 @@ namespace Phlox.ScriptEngine
                 }
                 try
                 {
-                    TaskInventoryDictionary scripts;
-                    // Clone takes the inventory's read lock itself.
-                    scripts = (TaskInventoryDictionary)part.TaskInventory.Clone();
-
-                    foreach (var kvp in scripts)
-                    {
-                        if (kvp.Value.Type == (int)AssetType.LSLText || kvp.Value.Type == 10)
-                            PostScriptEvent(kvp.Value.ItemID, parms);
-                    }
+                    // The ids are read under the inventory's read lock and posted after it is let go. A copy of the
+                    // inventory would copy every item, scripts or not, for every event.
+                    foreach (UUID item in LSLSystemAPI.ScriptItemsIn(new[] { part }))
+                        PostScriptEvent(item, parms);
                 }
                 catch (Exception e)
                 {

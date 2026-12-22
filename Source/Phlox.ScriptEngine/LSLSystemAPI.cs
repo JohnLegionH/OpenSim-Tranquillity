@@ -320,7 +320,7 @@ namespace Phlox.ScriptEngine
             }
         }
 
-        private static IEnumerable<UUID> ScriptItemsIn(IEnumerable<SceneObjectPart> parts)
+        internal static List<UUID> ScriptItemsIn(IEnumerable<SceneObjectPart> parts)
         {
             var items = new List<UUID>();
             foreach (SceneObjectPart part in parts)
