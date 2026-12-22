@@ -324,7 +324,8 @@ public abstract class SceneBase : IScene
         do key = $"{name} ({n++})";
         while (RegionModules.ContainsKey(key));
 
-        m_log.LogWarning("[SCENE]: Region modules {First} and {Second} are both named \"{Name}\"; the second is kept as \"{Key}\"",
+        // Debug only: some modules are pairs of alternatives that share a name, with at most one of them switched on.
+        m_log.LogDebug("[SCENE]: Region modules {First} and {Second} are both named \"{Name}\"; the second is kept as \"{Key}\"",
             holder.GetType().FullName, module.GetType().FullName, name, key);
         RegionModules.Add(key, module);
     }
