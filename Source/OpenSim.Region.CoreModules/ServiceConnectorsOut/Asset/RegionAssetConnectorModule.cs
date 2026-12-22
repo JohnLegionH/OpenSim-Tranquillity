@@ -472,18 +472,18 @@ public class RegionAssetConnector : ISharedRegionModule, IAssetService
 
         try
         {
-            AssetBase a;
-            string id;
-            if (o is ForeignAssetServiceGetData)
+            AssetBase a = null;
+            string id = o is ForeignAssetServiceGetData data ? data.id : (string)o;
+            try
             {
-                var fasgd = (ForeignAssetServiceGetData)o;
-                id = fasgd.id;
-                a = Get(id, fasgd.ForeignAssetService, fasgd.StoreOnLocalGrid);
+                a = o is ForeignAssetServiceGetData fasgd
+                    ? Get(id, fasgd.ForeignAssetService, fasgd.StoreOnLocalGrid)
+                    : Get(id);
             }
-            else
+            catch (Exception e)
             {
-                id = (string)o;
-                a = Get(id);
+                // Everyone waiting is still answered, with nothing, and the next request fetches again.
+                m_log.LogError(e, "[REGIONASSETCONNECTOR]: fetch of asset {AssetID} failed", id);
             }
 
             List<SimpleAssetRetrieved> handlers;
