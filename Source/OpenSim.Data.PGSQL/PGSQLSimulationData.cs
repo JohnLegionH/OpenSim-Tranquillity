@@ -2143,19 +2143,21 @@ public class PGSQLSimulationData : ISimulationDataStore
                                    """;
         using var connection = new NpgsqlConnection(m_connectionString);
         connection.Open();
-        using var command = new NpgsqlCommand(queryString, connection, connection.BeginTransaction());
+        // Disposing the transaction rolls back a write that was not committed.
+        using var transaction = connection.BeginTransaction();
+        using var command = new NpgsqlCommand(queryString, connection, transaction);
         try
         {
             command.Parameters.AddWithValue("RegionID", regionID.ToString());
             command.Parameters.AddWithValue("Name", name);
             command.Parameters.AddWithValue("Value", value);
             command.ExecuteNonQuery();
-            command.Transaction.Commit();
+            transaction.Commit();
         }
         catch (Exception e)
         {
-            Console.WriteLine(e);
-            command.Transaction.Rollback();
+            _Log.LogError(e, "{LogHeader} SaveExtra failed for region {RegionID}, setting {Name}", LogHeader, regionID, name);
+            throw;
         }
     }
 
@@ -2164,18 +2166,20 @@ public class PGSQLSimulationData : ISimulationDataStore
         const string queryString = """DELETE FROM regionextra WHERE "RegionID"=:RegionID AND "Name"=:Name""";
         using var connection = new NpgsqlConnection(m_connectionString);
         connection.Open();
-        using var command = new NpgsqlCommand(queryString, connection, connection.BeginTransaction());
+        // Disposing the transaction rolls back a write that was not committed.
+        using var transaction = connection.BeginTransaction();
+        using var command = new NpgsqlCommand(queryString, connection, transaction);
         try
         {
             command.Parameters.AddWithValue("RegionID", regionID.ToString());
             command.Parameters.AddWithValue("Name", name);
             command.ExecuteNonQuery();
-            command.Transaction.Commit();
+            transaction.Commit();
         }
         catch (Exception e)
         {
-            Console.WriteLine(e);
-            command.Transaction.Rollback();
+            _Log.LogError(e, "{LogHeader} RemoveExtra failed for region {RegionID}, setting {Name}", LogHeader, regionID, name);
+            throw;
         }
     }
 
