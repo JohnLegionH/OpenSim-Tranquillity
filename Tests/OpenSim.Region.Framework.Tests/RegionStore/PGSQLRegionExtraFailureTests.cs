@@ -23,6 +23,7 @@ namespace OpenSim.Region.Framework.RegionStore.Tests;
 public class PGSQLRegionExtraFailureTests : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private string _sqlState;
 
     public PGSQLRegionExtraFailureTests()
     {
@@ -32,26 +33,34 @@ public class PGSQLRegionExtraFailureTests : IDisposable
 
     public void Dispose() => _listener.Stop();
 
-    [Fact]
-    public void SaveExtra_WhenTheServerRefusesTheWrite_Throws()
+    // 23502 is an ordinary refusal; after 53100 (disk full) the client library has already ended the transaction.
+    [Theory]
+    [InlineData("23502")]
+    [InlineData("53100")]
+    public void SaveExtra_WhenTheServerRefusesTheWrite_Throws(string sqlState)
     {
+        _sqlState = sqlState;
         PGSQLSimulationData store = Store();
 
         PostgresException error = Assert.Throws<PostgresException>(
             () => store.SaveExtra(UUID.Random(), "example_setting", "value"));
 
-        Assert.Equal("53100", error.SqlState);
+        Assert.Equal(sqlState, error.SqlState);
     }
 
-    [Fact]
-    public void RemoveExtra_WhenTheServerRefusesTheWrite_Throws()
+    // 23502 is an ordinary refusal; after 53100 (disk full) the client library has already ended the transaction.
+    [Theory]
+    [InlineData("23502")]
+    [InlineData("53100")]
+    public void RemoveExtra_WhenTheServerRefusesTheWrite_Throws(string sqlState)
     {
+        _sqlState = sqlState;
         PGSQLSimulationData store = Store();
 
         PostgresException error = Assert.Throws<PostgresException>(
             () => store.RemoveExtra(UUID.Random(), "example_setting"));
 
-        Assert.Equal("53100", error.SqlState);
+        Assert.Equal(sqlState, error.SqlState);
     }
 
     // Initialise runs the migrations, which the stand-in cannot answer, so only the connection string is set.
@@ -91,7 +100,7 @@ public class PGSQLRegionExtraFailureTests : IDisposable
                 }
                 else if (type[0] == 'S')
                 {
-                    await Send(stream, 'E', Text("SERROR\0VERROR\0C53100\0Mdisk full\0\0"));
+                    await Send(stream, 'E', Text($"SERROR\0VERROR\0C{_sqlState}\0Mrefused\0\0"));
                     await Send(stream, 'Z', Text("E"));
                 }
                 else if (type[0] == 'X')
