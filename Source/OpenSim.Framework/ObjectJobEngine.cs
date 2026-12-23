@@ -48,6 +48,8 @@ public class ObjectJobEngine : IDisposable
     private CancellationTokenSource m_cancelSource;
     private WaitCallback m_callback;
     private int m_numberThreads = 0;
+    // Jobs queued or running. Guarded by m_mainLock.
+    private int m_unfinishedJobs = 0;
     private bool m_isRunning;
 
     public ObjectJobEngine(WaitCallback callback, string name, int threadsHoldtime = 1000, int concurrency = 1)
@@ -122,7 +124,11 @@ public class ObjectJobEngine : IDisposable
             return;
         try
         {
-            while(m_jobQueue.TryTake(out _));
+            while (m_jobQueue.TryTake(out _))
+            {
+                lock (m_mainLock)
+                    --m_unfinishedJobs;
+            }
             m_cancelSource.Cancel();
         }
         catch { }
@@ -142,7 +148,9 @@ public class ObjectJobEngine : IDisposable
         lock (m_mainLock)
         {
             m_jobQueue?.Add(o);
-            if (m_numberThreads < m_concurrency && m_numberThreads < m_jobQueue.Count)
+            ++m_unfinishedJobs;
+            // More unfinished jobs than threads means no idle thread is free to take this one.
+            if (m_numberThreads < m_concurrency && m_numberThreads < m_unfinishedJobs)
             {
                 Util.FireAndForget(ProcessRequests, null, m_name, false);
                 ++m_numberThreads;
@@ -184,6 +192,11 @@ public class ObjectJobEngine : IDisposable
             catch (Exception e)
             {
                 m_log.LogError("[ObjectJob {0}]: Job failed, continuing.  Exception {1}", m_name, e);
+            }
+            finally
+            {
+                lock (m_mainLock)
+                    --m_unfinishedJobs;
             }
         }
         lock (m_mainLock)
