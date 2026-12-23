@@ -185,6 +185,8 @@ public class YEngineScriptControlOfPhloxTests
         r.Drive("stop");
         Assert.True(r.R.PumpUntil(() => !r.R.H.Engine.GetScriptState(r.VictimItem)), "the Phlox script was not stopped");
         Assert.False(r.R.H.Prim.Inventory.GetInventoryItem(r.VictimItem).ScriptRunning, "the item's Running flag is still set");
+        // The stop is applied on Phlox's own thread; GetScriptState answers as soon as it is asked for
+        Assert.True(r.R.PumpUntil(() => r.R.H.StatusOf(r.VictimItem).Contains("GeneralEnable=False")), "the stop was not applied: " + r.R.H.StatusOf(r.VictimItem));
         int heard = r.R.CountStart("P heard ");
         r.SayToP("two");
         r.R.Quiet(700, "P heard ");
@@ -192,8 +194,10 @@ public class YEngineScriptControlOfPhloxTests
 
         r.Drive("start");
         // The start is applied on Phlox's own thread, which then takes up the script's listen again
-        Assert.True(r.R.PumpUntil(() => r.R.Count("P heard two") == 1 && r.R.H.Engine.ListenManager.ListenCount >= 1), "the Phlox script was not started: " + string.Join(" | ", r.R.H.Said));
+        Assert.True(r.R.PumpUntil(() => r.R.H.StatusOf(r.VictimItem).Contains("GeneralEnable=True") && r.R.H.Engine.ListenManager.ListenCount >= 1), "the Phlox script was not started: " + r.R.H.StatusOf(r.VictimItem));
         Assert.True(r.PHears("three"), "the Phlox script does not hear after it was started: " + string.Join(" | ", r.R.H.Said));
+        // Chat said to a stopped script is dropped, not held for it
+        Assert.Equal(0, r.R.Count("P heard two"));
         Assert.True(r.R.H.Prim.Inventory.GetInventoryItem(r.VictimItem).ScriptRunning);
     }
 
