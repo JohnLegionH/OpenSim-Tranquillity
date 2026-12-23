@@ -312,6 +312,27 @@ public class FlotsamAssetCacheFileTests : OpenSimTestCase
     private static double MegabytesFor(long bytes) => bytes / 1048576.0;
 
     [Fact]
+    public void TryReadListedSize_FileThatIsThere_GivesItsSize()
+    {
+        string path = WriteRaw(Path.Combine(m_root, "abc", NewId()), new byte[300]);
+
+        Assert.True(FlotsamAssetCache.TryReadListedSize(new FileInfo(path), out long length));
+
+        Assert.Equal(300, length);
+    }
+
+    // Linux lists names without sizes, so a file can go away between the listing and the reading of its size.
+    [Fact]
+    public void TryReadListedSize_FileThatWentAwayAfterItWasListed_IsSkipped()
+    {
+        FileInfo gone = new(Path.Combine(m_root, "abc", NewId()));
+
+        Assert.False(FlotsamAssetCache.TryReadListedSize(gone, out long length));
+
+        Assert.Equal(0, length);
+    }
+
+    [Fact]
     public void TrimToSizeLimit_OverTheLimit_RemovesLeastRecentlyUsedUntilBelowNinetyPercent()
     {
         List<string> paths = WriteCurrentFilesOldestFirst(20);

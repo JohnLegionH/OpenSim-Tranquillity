@@ -1169,6 +1169,25 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
     }
 
     /// <summary>
+    /// The size of a file found by listing a folder. On Linux the listing holds names only and the size is read
+    /// afterwards, so a file that another region or process removed in between has to be skipped.
+    /// </summary>
+    /// <returns>False if the file is no longer there.</returns>
+    internal static bool TryReadListedSize(FileInfo file, out long length)
+    {
+        try
+        {
+            length = file.Length;
+            return true;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Scan through the file cache, and return number of assets currently cached.
     /// </summary>
     /// <param name="dir"></param>
@@ -1191,8 +1210,10 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             }
             foreach (FileInfo fi in new DirectoryInfo(dir).EnumerateFiles())
             {
+                if (!TryReadListedSize(fi, out long length))
+                    continue;
                 ++count;
-                bytes += fi.Length;
+                bytes += length;
             }
             return count;
         }
@@ -1602,9 +1623,11 @@ public class FlotsamAssetCache : ISharedRegionModule, IAssetCache, IAssetService
             {
                 if (m_backgroundPassesStopped)
                     return (0, 0);
-                total += fi.Length;
+                if (!TryReadListedSize(fi, out long length))
+                    continue;
+                total += length;
                 if (!string.Equals(fi.DirectoryName, m_CacheDirectory, StringComparison.OrdinalIgnoreCase))
-                    candidates.Add((fi.FullName, fi.Length, fi.LastAccessTimeUtc > fi.LastWriteTimeUtc ? fi.LastAccessTimeUtc : fi.LastWriteTimeUtc));
+                    candidates.Add((fi.FullName, length, fi.LastAccessTimeUtc > fi.LastWriteTimeUtc ? fi.LastAccessTimeUtc : fi.LastWriteTimeUtc));
                 PassPause(ref cooldown, 500);
             }
 
