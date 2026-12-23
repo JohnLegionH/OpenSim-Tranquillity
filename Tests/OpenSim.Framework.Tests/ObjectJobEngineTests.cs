@@ -6,6 +6,7 @@
  */
 
 using System.Collections.Concurrent;
+using System.Reflection;
 using Xunit;
 
 namespace OpenSim.Framework.Tests;
@@ -88,6 +89,40 @@ public class ObjectJobEngineTests
         Assert.Equal(Limit, most);
     }
 
-    private static ObjectJobEngine Engine(int limit) =>
-        new(o => ((Action)o)(), "ObjectJobEngineTest", 200, limit);
+    [Fact]
+    public void IdleThreads_AfterTheHoldTime_End()
+    {
+        using ObjectJobEngine engine = Engine(3);
+
+        RunThreeTogether(engine);
+
+        Assert.True(SpinWait.SpinUntil(() => Threads(engine) == 0, Wait), "idle threads did not end");
+    }
+
+    [Fact]
+    public void Dispose_WithIdleThreads_StopsThemAll()
+    {
+        // A hold time far beyond the wait, so only Dispose can end the threads.
+        ObjectJobEngine engine = Engine(3, 600_000);
+        RunThreeTogether(engine);
+
+        engine.Dispose();
+
+        Assert.True(SpinWait.SpinUntil(() => Threads(engine) == 0, Wait), "threads outlived Dispose");
+    }
+
+    private static void RunThreeTogether(ObjectJobEngine engine)
+    {
+        using Barrier together = new(4);
+        for (int i = 0; i < 3; i++)
+            engine.Enqueue((Action)(() => together.SignalAndWait(Wait)));
+        Assert.True(together.SignalAndWait(Wait), "the three jobs did not run together");
+    }
+
+    private static int Threads(ObjectJobEngine engine) =>
+        (int)typeof(ObjectJobEngine).GetField("m_numberThreads", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(engine);
+
+    private static ObjectJobEngine Engine(int limit, int holdMs = 200) =>
+        new(o => ((Action)o)(), "ObjectJobEngineTest", holdMs, limit);
 }
