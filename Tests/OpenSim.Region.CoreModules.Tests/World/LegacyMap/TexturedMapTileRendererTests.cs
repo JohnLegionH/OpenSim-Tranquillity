@@ -47,7 +47,8 @@ public class TexturedMapTileRendererTests
     }
 
     [Theory]
-    [InlineData((int)Corner.SW)]
+    [InlineData((int)Corner.NW)]
+    [InlineData((int)Corner.SE)]
     [InlineData((int)Corner.NE)]
     public void TerrainToBitmap_InTheMiddle_GivesEveryCornerAQuarter(int raised)
     {
