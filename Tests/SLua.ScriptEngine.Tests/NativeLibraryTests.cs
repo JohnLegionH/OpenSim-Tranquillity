@@ -16,18 +16,19 @@ using Xunit;
 namespace SLua.ScriptEngine.Tests;
 
 /// <summary>
-/// A fact that runs only where the native library can be found: SLUA_SHIM_PATH names a folder (or file) holding it.
-/// Without it the fact is reported as skipped with the reason, not passed.
+/// A fact that needs the native library. The source tree holds it for win-x64 and linux-x64, and the build copies it
+/// beside the tests; SLUA_SHIM_PATH names another one (a folder, or the file) and takes precedence. The fact is
+/// skipped, with the reason, only on a platform the tree has no library for when SLUA_SHIM_PATH names none.
 /// </summary>
 public sealed class RequiresNativeFactAttribute : FactAttribute
 {
     public RequiresNativeFactAttribute()
     {
-        string dir = Environment.GetEnvironmentVariable("SLUA_SHIM_PATH");
-        if (string.IsNullOrWhiteSpace(dir))
-            Skip = "SLUA_SHIM_PATH is not set; point it at the folder holding the native library";
-        else if (!File.Exists(dir) && !File.Exists(Path.Combine(dir, NativeRuntime.LibraryFileName)))
-            Skip = "SLUA_SHIM_PATH does not hold " + NativeRuntime.LibraryFileName;
+        string path = Environment.GetEnvironmentVariable("SLUA_SHIM_PATH");
+        bool named = !string.IsNullOrWhiteSpace(path)
+            && (File.Exists(path) || File.Exists(Path.Combine(path, NativeRuntime.LibraryFileName)));
+        if (!named && NativeRuntime.Rid != "win-x64" && NativeRuntime.Rid != "linux-x64")
+            Skip = "the source tree has no SLua native library for " + NativeRuntime.Rid + "; set SLUA_SHIM_PATH";
     }
 }
 
@@ -59,7 +60,7 @@ public class NativeLibraryTests
     }
 
     [RequiresNativeFact]
-    public void TheRealLibraryLoadsFromSluaShimPathAndReportsApiVersionFive()
+    public void TheRealLibraryLoadsAndReportsApiVersionFive()
     {
         RuntimeLoadResult r = NativeRuntime.Load(new NativeRuntimeOptions());
         Assert.True(r.Ok, r.Message);
@@ -132,6 +133,8 @@ public class NativeLibraryTests
         var source = new IniConfigSource();
         source.AddConfig(EngineIdentity.ConfigSection).Set("Enabled", "true");
         Scene scene = new SceneHelpers().SetupScene();
+        // The region's world communication module: an engine in a region without one disables itself.
+        scene.RegisterModuleInterface<IWorldComm>(new ChatAndListenTests.StandInWorldComm());
         engine.Initialise(source);
         engine.AddRegion(scene);
         engine.RegionLoaded(scene);

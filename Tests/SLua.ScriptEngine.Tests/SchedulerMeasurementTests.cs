@@ -33,8 +33,8 @@ public class SchedulerMeasurementTests
         {
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SCHEDULER_MEASURE_OUT")))
                 Skip = "SCHEDULER_MEASURE_OUT is not set; the measurement runs only on request";
-            else if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SLUA_SHIM_PATH")))
-                Skip = "SLUA_SHIM_PATH is not set";
+            else
+                Skip = new RequiresNativeFactAttribute().Skip;
         }
     }
 
