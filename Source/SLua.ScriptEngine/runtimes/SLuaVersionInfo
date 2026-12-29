@@ -1,0 +1,7 @@
+SLuaSourceRepository=https://github.com/JohnLegionH/slua
+SLuaReleaseTag=v0.3.2
+SLuaGitVersion=fef0cc6a77c34622eea9cd27b882d7dac1796e69
+SLuaGitVersionShort=fef0cc6
+SLuaShimApiVersion=5
+win-x64/native/slua_shim.dll.sha256=a9031504ef91b46aad3b437cbb136f7dcb7fadd1c0202a965ec36f0f8e5bfd1b
+linux-x64/native/libslua_shim.so.sha256=600bafc7fcd2dae32da589316a8c548ea741a8e17ef6ecec45b6163a6523dccd
