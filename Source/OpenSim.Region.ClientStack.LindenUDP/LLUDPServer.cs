@@ -1210,19 +1210,28 @@ public class LLUDPServer : OpenSimUDPBase
 
         try
         {
-            // get a buffer for zero decode using the udp buffers pool
-            UDPPacketBuffer zerodecodebufferholder = null;
-            byte[] zerodecodebuffer = null;
-            // only if needed
-            if (((buffer.Data[0] & Helpers.MSG_ZEROCODED) != 0))
+            // The region reads GameControlData itself, so it does not matter whether the OpenMetaverse package
+            // knows the message. A region with game control off leaves it to the package, as for any other.
+            if (Scene.GameControlEnabled && GameControlMessage.IsGameControl(buffer.Data, bufferLen))
             {
-                zerodecodebufferholder = GetNewUDPBuffer(null);
-                zerodecodebuffer = zerodecodebufferholder.Data;
+                packet = GameControlMessage.Read(buffer.Data, bufferLen);   // null is counted as malformed below
             }
+            else
+            {
+                // get a buffer for zero decode using the udp buffers pool
+                UDPPacketBuffer zerodecodebufferholder = null;
+                byte[] zerodecodebuffer = null;
+                // only if needed
+                if (((buffer.Data[0] & Helpers.MSG_ZEROCODED) != 0))
+                {
+                    zerodecodebufferholder = GetNewUDPBuffer(null);
+                    zerodecodebuffer = zerodecodebufferholder.Data;
+                }
 
-            packet = Packet.BuildPacket(buffer.Data, ref bufferLen, zerodecodebuffer);
-            if(zerodecodebufferholder != null)
-                FreeUDPBuffer(zerodecodebufferholder);
+                packet = Packet.BuildPacket(buffer.Data, ref bufferLen, zerodecodebuffer);
+                if(zerodecodebufferholder != null)
+                    FreeUDPBuffer(zerodecodebufferholder);
+            }
         }
         catch (Exception e)
         {
