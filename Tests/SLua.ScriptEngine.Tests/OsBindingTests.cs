@@ -296,6 +296,24 @@ public class OsCallTests
     }
 
     [RequiresNativeFact]
+    public void AScriptSetsTheWeatherThroughIwSetWeather()
+    {
+        using var rig = new BindingRig();
+        rig.Fake.Returns("iwSetWeather", 1);
+        Same(new[] { "iwSetWeather(rain|0.5|2)", "llOwnerSay(1)" },
+            Run(rig, "ll.OwnerSay(tostring(iw.SetWeather('rain', 0.5, 2)))", lsl: false));
+    }
+
+    [RequiresNativeFact]
+    public void AScriptReadsTheWeatherThroughIwGetWeather()
+    {
+        using var rig = new BindingRig();
+        rig.Fake.Returns("iwGetWeather", new LSLList(new object[] { "rain", 0.5f, 3 }));
+        Same(new[] { "iwGetWeather()", "llOwnerSay(3 rain)" },
+            Run(rig, "local w = iw.GetWeather()\nll.OwnerSay(#w .. ' ' .. w[1])", lsl: false));
+    }
+
+    [RequiresNativeFact]
     public void AnSLuaCallNoSignatureTakesReportsAnErrorThatNamesTheFunction()
     {
         using var rig = new BindingRig();

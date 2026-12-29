@@ -2951,6 +2951,18 @@ namespace SLua.ScriptEngine
             return new object[] { LslMarshal.String(a, 0, "osSetScriptEngine"), LslMarshal.String(a, 1, "osSetScriptEngine") };
         }
 
+        private static Value[] SetWeather_985(ScriptContext c, ReadOnlySpan<Value> a)
+        {
+            LslMarshal.Arity(a, 3, "iwSetWeather");
+            return new[] { LslMarshal.Of(c.Api.iwSetWeather(LslMarshal.String(a, 0, "iwSetWeather"), LslMarshal.Float(a, 1, "iwSetWeather"), LslMarshal.Float(a, 2, "iwSetWeather"))) };
+        }
+
+        private static Value[] GetWeather_986(ScriptContext c, ReadOnlySpan<Value> a)
+        {
+            LslMarshal.Arity(a, 0, "iwGetWeather");
+            return new[] { LslMarshal.Of(c.Api.iwGetWeather()) };
+        }
+
         /// <summary>One function per name, in the table of its prefix; the signatures of a name in the order of Phlox's compiler table.</summary>
         internal static readonly OsFunction[] All = new OsFunction[]
         {
@@ -3322,6 +3334,10 @@ namespace SLua.ScriptEngine
             {
                 new BoundFunction("GetObjectMassMKS", "iwGetObjectMassMKS", FunctionClass.NonBlocking, "float", new[] { "key" }, GetObjectMassMKS_408),
             }),
+            new OsFunction("iw", "GetWeather", "iwGetWeather", new BoundFunction[]
+            {
+                new BoundFunction("GetWeather", "iwGetWeather", FunctionClass.NonBlocking, "list", new string[0], GetWeather_986),
+            }),
             new OsFunction("iw", "GetWorldBoundingBox", "iwGetWorldBoundingBox", new BoundFunction[]
             {
                 new BoundFunction("GetWorldBoundingBox", "iwGetWorldBoundingBox", FunctionClass.NonBlocking, "list", new[] { "key" }, GetWorldBoundingBox_401),
@@ -3473,6 +3489,10 @@ namespace SLua.ScriptEngine
             new OsFunction("iw", "SetGround", "iwSetGround", new BoundFunction[]
             {
                 new BoundFunction("SetGround", "iwSetGround", FunctionClass.NonBlocking, "void", new[] { "integer", "integer", "integer", "integer", "float" }, SetGround_410),
+            }),
+            new OsFunction("iw", "SetWeather", "iwSetWeather", new BoundFunction[]
+            {
+                new BoundFunction("SetWeather", "iwSetWeather", FunctionClass.NonBlocking, "integer", new[] { "string", "float", "float" }, SetWeather_985),
             }),
             new OsFunction("iw", "SetWind", "iwSetWind", new BoundFunction[]
             {
@@ -5036,6 +5056,8 @@ namespace SLua.ScriptEngine
             "integer iwWindVolumeRemove( integer handle )",
             "list iwWindVolumes()",
             "integer osSetScriptEngine( string scriptName, string target )",
+            "integer iwSetWeather( string state, float intensity, float transition )",
+            "list iwGetWeather()",
         };
 
         /// <summary>Signatures whose delay the generator could not read, with the reason; they were given the class Unplaced.</summary>
