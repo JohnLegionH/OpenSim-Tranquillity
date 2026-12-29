@@ -6,6 +6,8 @@
  */
 
 using Nini.Config;
+using OpenMetaverse.StructuredData;
+using OpenSim.Region.ClientStack.LindenCaps;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Tests.Common;
@@ -163,5 +165,69 @@ public class RegistrationTests
         Assert.NotNull(source.Configs[EngineIdentity.ConfigSection]);
         Assert.False(source.Configs[EngineIdentity.ConfigSection].GetBoolean("Enabled", true));
         Assert.False(SLuaSettings.Read(source, new RecordingLog()).Enabled);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    public void WhenOffTheNativeLibraryIsNeverLookedFor(string enabled)
+    {
+        int loads = 0;
+        var log = new RecordingLog();
+        var engine = new SLuaEngine(log, (settings, l) => { loads++; return true; });
+        engine.Initialise(Config(EngineIdentity.ConfigSection, enabled));
+        engine.AddRegion(new SceneHelpers().SetupScene());
+
+        Assert.Equal(0, loads);
+        Assert.Empty(log.Lines);
+    }
+
+    [Fact]
+    public void EnabledTrueLoadsTheNativeLibraryOnce()
+    {
+        int loads = 0;
+        var engine = new SLuaEngine(new RecordingLog(), (settings, l) => { loads++; return true; });
+        engine.Initialise(Config(EngineIdentity.ConfigSection, "true"));
+        engine.AddRegion(new SceneHelpers().SetupScene());
+
+        Assert.Equal(1, loads);
+    }
+
+    [Fact]
+    public void EnabledButWithoutAUsableLibraryRegistersNothing()
+    {
+        Scene scene = Region(Config(EngineIdentity.ConfigSection, "true"), out _, (settings, log) => false);
+        Assert.Empty(Engines(scene));
+    }
+
+    // ---- what the region tells viewers (OpenSimExtras["ScriptEngines"]) ----
+
+    private static string[] ListedEngines(IConfigSource config, RuntimeLoader runtime = null)
+    {
+        Scene scene = Region(config, out _, runtime);
+        var features = new SimulatorFeaturesModule();
+        SceneHelpers.SetupSceneModules(scene, new IniConfigSource(), features);
+
+        Assert.True(features.TryGetOpenSimExtraFeature("ScriptEngines", out OSD list));
+        return ((OSDArray)list).Select(e => e.AsString()).ToArray();
+    }
+
+    [Fact]
+    public void OffTheRegionListsNoSLuaEngine()
+    {
+        Assert.Empty(ListedEngines(Config(EngineIdentity.ConfigSection, "false")));
+        Assert.Empty(ListedEngines(new IniConfigSource()));
+    }
+
+    [Fact]
+    public void OnTheRegionListsTheEngineByName()
+    {
+        Assert.Equal(new[] { "SLua" }, ListedEngines(Config(EngineIdentity.ConfigSection, "true")));
+    }
+
+    [Fact]
+    public void OnWithoutAUsableLibraryTheRegionListsNoSLuaEngine()
+    {
+        Assert.Empty(ListedEngines(Config(EngineIdentity.ConfigSection, "true"), (settings, log) => false));
     }
 }

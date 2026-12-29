@@ -223,4 +223,16 @@ public class SettingsTests
         foreach (var property in typeof(SLuaSettings).GetProperties().Where(p => p.Name != nameof(SLuaSettings.StateRoot)))
             Assert.Equal(property.GetValue(unset), property.GetValue(s));
     }
+
+    [Fact]
+    public void AnEmptyConfigSourceLeavesTheEngineOff()
+    {
+        Assert.False(SLuaSettings.Read(null, new RecordingLog()).Enabled);
+    }
+
+    [Fact]
+    public void ABlankNativeLibraryPathIsNotSet()
+    {
+        Assert.Null(Read(c => c.Set("NativeLibraryPath", "  "), out _).NativeLibraryPath);
+    }
 }

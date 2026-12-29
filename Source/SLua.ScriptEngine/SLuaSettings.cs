@@ -116,7 +116,7 @@ namespace SLua.ScriptEngine
         /// <summary>Own key, else [YEngine] AllowGodFunctions, else false.</summary>
         public bool AllowGodFunctions { get; private set; }
 
-        /// <summary>A folder holding the native library, or the library file itself. Null: use SLUA_SHIM_PATH, then the package's runtimes folder.</summary>
+        /// <summary>A folder holding the native library, or the library file itself. Null: use SLUA_SHIM_PATH, then the runtimes folder beside the binaries.</summary>
         public string NativeLibraryPath { get; private set; }
 
         /// <summary>The engine's own folder under <see cref="ScriptEnginesPath"/>: the compile cache and state database live here.</summary>
