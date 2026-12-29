@@ -68,6 +68,10 @@ public class NativeLibraryTests
         Assert.Equal(5, Host.ApiVersion());
         Assert.Contains("api=5", Host.Version());
         Assert.True(File.Exists(r.LibraryPath));
+        // With no override, the file loaded is the one the build copied from the source tree.
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SLUA_SHIM_PATH")))
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "runtimes", NativeRuntime.Rid, "native", NativeRuntime.LibraryFileName), r.LibraryPath);
+        TestContext.Current.TestOutputHelper?.WriteLine("loaded " + r.LibraryPath);
     }
 
     [RequiresNativeFact]
