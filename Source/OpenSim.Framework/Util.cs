@@ -3354,6 +3354,38 @@ public static class Util
 
     private static readonly Dictionary<string, int> m_fireAndForgetCallsInProgress = new();
 
+    /// <summary>Raise a thread-pool minimum while preserving any higher minimum already in effect.</summary>
+    public static bool SetThreadPoolFloor(int minWorkerThreads, int minIOThreads)
+    {
+        ThreadPool.GetMinThreads(out int curWorker, out int curIO);
+
+        // Never lower what is already there. Something else may have raised it for a reason,
+        // and a "floor" that can push the floor down is a trapdoor.
+        int wantWorker = Math.Max(curWorker, minWorkerThreads);
+        int wantIO = Math.Max(curIO, minIOThreads);
+
+        if (wantWorker == curWorker && wantIO == curIO)
+        {
+            m_log.LogInformation(
+                "[UTIL]: thread pool floor already at {0} worker / {1} IO, leaving it", curWorker, curIO);
+            return true;
+        }
+
+        if (!ThreadPool.SetMinThreads(wantWorker, wantIO))
+        {
+            m_log.LogWarning(
+                "[UTIL]: could not raise the thread pool floor to {0} worker / {1} IO; it stays at {2} / {3}",
+                wantWorker, wantIO, curWorker, curIO);
+            return false;
+        }
+
+        m_log.LogInformation(
+            "[UTIL]: thread pool floor raised from {0} worker / {1} IO to {2} / {3}",
+            curWorker, curIO, wantWorker, wantIO);
+
+        return true;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void FireAndForget(System.Threading.WaitCallback callback)
     {
@@ -3411,7 +3443,10 @@ public static class Util
                 }
                 catch (Exception e)
                 {
-                    m_log.LogError($"[UTIL]: Util STP threadfunc {threadFuncNum} terminated with error {e.Message}");
+                    // with the exception, so the log has its stack: the message alone ("Value cannot be null.")
+                    // does not say which of the queued calls failed
+                    m_log.LogError(e, "[UTIL]: Util STP threadfunc {0} ({1}) terminated with error {2}",
+                        threadFuncNum, context ?? callback.Method.Name, e.Message);
                 }
                 finally
                 {

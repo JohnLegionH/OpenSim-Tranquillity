@@ -80,12 +80,11 @@ Native runner arguments differ from VSTest arguments; use `-?` for help.
   * Disable or `[Fact(Skip = "...")]` failing tests to make the suite pass without explicit instruction.
 
 
-## Running tests
+## Release build and the CI check
 
-Use the .NET SDK selected by `global.json`. From the repository root:
-
-Release treats warnings as errors. Until the remaining warning backlog is resolved, use `-c Debug`
-for validation; see [WarningCleanup.md](WarningCleanup.md) for the current build baseline.
+Use the .NET SDK selected by `global.json`. CI builds and tests in Release. Warnings are not treated as errors
+in either configuration (`TreatWarningsAsErrors` is commented out in `Directory.Build.props`); see
+[WarningCleanup.md](WarningCleanup.md) for the current warning baseline. From the repository root:
 
 ```sh
 dotnet build Tranquillity.sln -c Release
@@ -145,10 +144,14 @@ servers you started for testing: they create and drop their own databases, rooms
 
 | Variable | Tests | Value |
 | --- | --- | --- |
-| `OPENSIM_TEST_MYSQL` | MySQL/MariaDB data store tests in `OpenSim.Region.Framework.Tests` | Connection string for the server, no database named |
-| `OPENSIM_TEST_PGSQL` | PostgreSQL data store tests in `OpenSim.Region.Framework.Tests` | Connection string for the server, no database named |
+| `OPENSIM_TEST_MYSQL` | MySQL/MariaDB data store tests in `OpenSim.Region.Framework.Tests` and `OpenSim.Server.Handlers.Tests` | Connection string for the server, no database named |
+| `OPENSIM_TEST_PGSQL` | PostgreSQL data store tests in `OpenSim.Region.Framework.Tests` and `OpenSim.Server.Handlers.Tests` | Connection string for the server, no database named |
 | `TRUSTED_HG_MYSQL_CONN` | MySQL tests in `OpenSim.TrustedHypergrid.Tests` | Connection string |
-| `WEBRTC_JANUS_TEST_URL` and others | Janus voice integration tests | See [Tests/WebRtcJanusService.Tests/StockJanus/README.md](../Tests/WebRtcJanusService.Tests/StockJanus/README.md) |
+| `WEBRTC_JANUS_TEST_URL` and others | Voice integration tests, all in `WebRtcVoice.IntegrationTests` | See [Tests/WebRtcVoice.IntegrationTests/README.md](../Tests/WebRtcVoice.IntegrationTests/README.md) |
+
+The voice tests are split by project: `WebRtcJanusService.Tests` and `WebRtcVoiceRegionModule.Tests` hold unit tests and
+need nothing running; `WebRtcVoice.IntegrationTests` holds every voice test that needs a server, each with the trait
+`Category=Integration` (`--filter "Category!=Integration"` leaves them out).
 
 [HUMANS.md](../HUMANS.md#databases-for-tests) shows how to start throw-away database containers. Some tests also
 read optional variables that only change where they write files or regenerate golden files (for example
