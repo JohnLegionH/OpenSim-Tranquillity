@@ -9,6 +9,7 @@
     <InternalsVisibleTo Include="WebRtcVoiceRegionModule" />
     <InternalsVisibleTo Include="WebRtcVoiceRegionModule.Tests" />
     <InternalsVisibleTo Include="WebRtcVoice.IntegrationTests" />
+    <InternalsVisibleTo Include="WebRtcJanusService.Tests" />
   </ItemGroup>
 
   <ItemGroup>

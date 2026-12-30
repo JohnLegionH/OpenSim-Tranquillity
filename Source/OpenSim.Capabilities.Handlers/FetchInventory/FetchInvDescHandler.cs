@@ -63,6 +63,18 @@ public class FetchInvDescHandler
 
     public void FetchInventoryDescendentsRequest(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse, ExpiringKey<UUID> BadRequests)
     {
+        FetchInventoryDescendentsRequest(httpRequest, httpResponse, BadRequests, UUID.Zero);
+    }
+
+    /// <summary>
+    /// Answer a FetchInventoryDescendents2 request.
+    /// </summary>
+    /// <param name="agentID">
+    /// The agent the cap belongs to, whose bad folders are remembered apart from other agents'. Zero for a caller
+    /// with no agent.
+    /// </param>
+    public void FetchInventoryDescendentsRequest(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse, ExpiringKey<UUID> BadRequests, UUID agentID)
+    {
         //m_log.LogDebug("[XXX]: FetchInventoryDescendentsRequest in {0}, {1}", (m_Scene == null) ? "none" : m_Scene.Name, request);
 
         List<LLSDFetchInventoryDescendents> folders;
@@ -89,7 +101,7 @@ public class FetchInvDescHandler
             {
                 OSDMap mfolder = foldersrequested[i] as OSDMap;
                 UUID id = mfolder["folder_id"].AsUUID();
-                if(BadRequests.ContainsKey(id))
+                if(BadRequests.ContainsKey(BadKey(agentID, id)))
                 {
                     bad_folders.Add(id);
                 }
@@ -219,7 +231,7 @@ public class FetchInvDescHandler
         if (bad_folders.Count > cachedMissing)
         {
             for (int i = cachedMissing; i < bad_folders.Count; i++)
-                BadRequests.Add(bad_folders[i]);
+                BadRequests.Add(BadKey(agentID, bad_folders[i]));
 
             m_log.LogWarning("[WEB FETCH INV DESC HANDLER]: Unable to fetch {Count} folders owned by {Owner}: {Folders}",
                 bad_folders.Count - cachedMissing, requester, string.Join(", ", bad_folders.Skip(cachedMissing).Take(10)));
@@ -254,6 +266,13 @@ public class FetchInvDescHandler
             }
         }
     }
+
+    /// <summary>
+    /// The key a bad folder is remembered by. The list is shared by every agent in the region, and a folder that is
+    /// bad for one agent, such as another agent's folder, is not bad for its owner.
+    /// </summary>
+    private static UUID BadKey(UUID agentID, UUID folderID)
+        => agentID.IsZero() ? folderID : UUID.Combine(agentID, folderID);
 
     private List<InventoryCollection> Fetch(List<LLSDFetchInventoryDescendents> fetchFolders, List<UUID> bad_folders)
     {

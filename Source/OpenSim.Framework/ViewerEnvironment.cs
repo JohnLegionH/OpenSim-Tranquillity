@@ -589,6 +589,12 @@ public class ViewerEnvironment
             if (track != null && track.Count > 0)
                 break;
         }
+        // An empty track uses the one below it, down to the ground track. The loop stopped
+        // at the lowest upper track and returned null (or an empty list) there, so a cycle with only a ground sky -
+        // every legacy WindLight and single-sky environment - had no sky above Altitudes[0]: the sun and moon
+        // position queries (getPositions*, behind llGetSunDirection/llGetMoonDirection and friends) failed there.
+        if (track == null || track.Count == 0)
+            track = Cycle.skyTrack0;
         return track;
     }
 
@@ -622,6 +628,10 @@ public class ViewerEnvironment
         int ntracks = track.Count;
         if (i == 0 || i == ntracks)
         {
+            // Before the first keyframe the blend runs from the last keyframe of the previous day, so the time is
+            // counted from that day too; otherwise the fraction is negative and the sky stays on the last keyframe.
+            if (i == 0)
+                dayfrac += 1f;
             --ntracks;
             firstFrac = track[ntracks].time;
             first = track[ntracks].frameName;
