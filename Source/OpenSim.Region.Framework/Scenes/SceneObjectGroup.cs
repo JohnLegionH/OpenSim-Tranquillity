@@ -3551,6 +3551,13 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
             CarryOutPhysicsRefusal(carryOut);
     }
 
+    /// <summary>A script is about to move this object: an idle region wakes if physics will.</summary>
+    internal void WakeForScriptedMotion()
+    {
+        if (RootPart?.PhysActor is { IsPhysical: true })
+            m_scene?.WakeFromIdle("scripted motion");
+    }
+
     /// <summary>
     /// True once, after the owner has been told this object was too complex to be physical. The build tool uses it to
     /// skip its own, less specific, message.
@@ -3634,6 +3641,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
     public void applyImpulse(Vector3 impulse)
     {
+        WakeForScriptedMotion();
+
         if (IsAttachment)
         {
             ScenePresence avatar = m_scene.GetScenePresence(AttachedAvatar);
@@ -3652,6 +3661,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
     public void ApplyAngularImpulse(Vector3 impulse)
     {
+        WakeForScriptedMotion();
+
         PhysicsActor pa = RootPart.PhysActor;
         if (pa is not null)
         {
@@ -3671,6 +3682,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
      // This is used by both Double-Click Auto-Pilot and llMoveToTarget() in an attached object
     public void MoveToTarget(Vector3 target, float tau)
     {
+        WakeForScriptedMotion();
+
         // A tau of 0 or less does nothing, and leaves an earlier target as it is: "Calling llMoveToTarget with a
         // tau of 0.0 or less will silently fail, and do nothing" (SL wiki llMoveToTarget). StopMoveToTarget stops.
         if(tau > 0)
@@ -3816,6 +3829,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
     public void RotLookAt(Quaternion target, float strength, float damping)
     {
+        WakeForScriptedMotion();
+
         if(IsDeleted)
             return;
 
@@ -3874,6 +3889,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
     /// <param name="tau">Number of seconds over which to reach target</param>
     public void SetHoverHeight(float height, PIDHoverType hoverType, float tau, bool repel = false)
     {
+        WakeForScriptedMotion();
+
         if (IsAttachment)
         {
             // While worn the prims have no actor; the wearer's presence holds the hover and gives it to the
@@ -6802,6 +6819,8 @@ public void GetAxisAlignedBoundingBoxRaw(out float minX, out float maxX, out flo
 
     public void SetBuoyancy(float fvalue)
     {
+        WakeForScriptedMotion();
+
         if(IsAttachment)
             SetWearerBuoyancy(fvalue);
         else

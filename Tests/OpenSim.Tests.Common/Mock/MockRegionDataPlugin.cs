@@ -39,6 +39,12 @@ public class NullDataService : ISimulationDataService
 {
     private NullDataStore m_store;
 
+    /// <summary>When set, a region's extra settings are kept in this store instead of in memory.</summary>
+    public ISimulationDataStore ExtraStore { get; set; }
+
+    /// <summary>While set, saving or removing an extra setting throws it, as a store that cannot be written does.</summary>
+    public Exception ExtraWriteFailure { get; set; }
+
     public NullDataService()
     {
         m_store = new NullDataStore();
@@ -141,15 +147,21 @@ public class NullDataService : ISimulationDataService
 
     public void SaveExtra(UUID regionID, string name, string value)
     {
+        if (ExtraWriteFailure is not null)
+            throw ExtraWriteFailure;
+        (ExtraStore ?? m_store).SaveExtra(regionID, name, value);
     }
 
     public void RemoveExtra(UUID regionID, string name)
     {
+        if (ExtraWriteFailure is not null)
+            throw ExtraWriteFailure;
+        (ExtraStore ?? m_store).RemoveExtra(regionID, name);
     }
 
     public Dictionary<string, string> GetExtra(UUID regionID)
     {
-        return null;
+        return (ExtraStore ?? m_store).GetExtra(regionID);
     }
 }
 
@@ -184,20 +196,21 @@ public class NullDataStore : ISimulationDataStore
     }
 
     #region Environment Settings
+    private readonly Dictionary<UUID, string> m_environments = new();
+
     public string LoadRegionEnvironmentSettings(UUID regionUUID)
     {
-        //This connector doesn't support the Environment module yet
-        return string.Empty;
+        return m_environments.TryGetValue(regionUUID, out string settings) ? settings : string.Empty;
     }
 
     public void StoreRegionEnvironmentSettings(UUID regionUUID, string settings)
     {
-        //This connector doesn't support the Environment module yet
+        m_environments[regionUUID] = settings;
     }
 
     public void RemoveRegionEnvironmentSettings(UUID regionUUID)
     {
-        //This connector doesn't support the Environment module yet
+        m_environments.Remove(regionUUID);
     }
     #endregion
 
@@ -359,16 +372,25 @@ public class NullDataStore : ISimulationDataStore
         return new UUID[0];
     }
 
+    private readonly Dictionary<UUID, Dictionary<string, string>> m_extra = new();
+
     public void SaveExtra(UUID regionID, string name, string value)
     {
+        if (!m_extra.TryGetValue(regionID, out Dictionary<string, string> region))
+            m_extra[regionID] = region = new Dictionary<string, string>();
+        region[name] = value;
     }
 
     public void RemoveExtra(UUID regionID, string name)
     {
+        if (m_extra.TryGetValue(regionID, out Dictionary<string, string> region))
+            region.Remove(name);
     }
 
     public Dictionary<string, string> GetExtra(UUID regionID)
     {
-        return null;
+        return m_extra.TryGetValue(regionID, out Dictionary<string, string> region)
+            ? new Dictionary<string, string>(region)
+            : new Dictionary<string, string>();
     }
 }

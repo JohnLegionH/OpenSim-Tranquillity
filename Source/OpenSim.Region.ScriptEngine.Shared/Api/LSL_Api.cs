@@ -399,7 +399,10 @@ public class LSL_Api : ILSL_Api, IScriptApi
         if (World.RegionInfo.EstateSettings.AllowedExperiences.Contains(experience))
             return true;
 
-        var land = World.LandChannel.GetLandObject(pos);
+        var land = World.LandChannel?.GetLandObject(pos);
+        if (land?.LandData?.ParcelAccessList is null)
+            return false;
+
         int idx = land.LandData.ParcelAccessList.FindIndex(
                         delegate (LandAccessEntry e)
                         {
@@ -4788,10 +4791,8 @@ public void llDetachFromAvatar()
 
         if ((perm & (~implicitPerms)) == 0) // Requested only implicit perms
         {
-            m_host.TaskInventory.LockItemsForWrite(true);
-            m_host.TaskInventory[m_item.ItemID].PermsGranter = agentID;
-            m_host.TaskInventory[m_item.ItemID].PermsMask = perm;
-            m_host.TaskInventory.LockItemsForWrite(false);
+            if (!SetOwnPermissions(agentID, perm))
+                return;   // the script was removed meanwhile
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                     "run_time_permissions", new Object[] {
@@ -4812,11 +4813,8 @@ public void llDetachFromAvatar()
             {
                 if (npcModule.CheckPermissions(agentID, m_host.OwnerID))
                 {
-                    lock (m_host.TaskInventory)
-                    {
-                        m_host.TaskInventory[m_item.ItemID].PermsGranter = agentID;
-                        m_host.TaskInventory[m_item.ItemID].PermsMask = perm;
-                    }
+                    if (!SetOwnPermissions(agentID, perm))
+                        return;   // the script was removed meanwhile
 
                     m_ScriptEngine.PostScriptEvent(
                         m_item.ItemID,
@@ -4835,10 +4833,8 @@ public void llDetachFromAvatar()
 
             if (!m_waitingForScriptAnswer)
             {
-                m_host.TaskInventory.LockItemsForWrite(true);
-                m_host.TaskInventory[m_item.ItemID].PermsGranter = agentID;
-                m_host.TaskInventory[m_item.ItemID].PermsMask = 0;
-                m_host.TaskInventory.LockItemsForWrite(false);
+                if (!SetOwnPermissions(agentID, 0))
+                    return;   // the script was removed meanwhile
 
                 presence.ControllingClient.OnScriptAnswer += handleScriptAnswer;
                 m_waitingForScriptAnswer=true;
@@ -4856,6 +4852,32 @@ public void llDetachFromAvatar()
             new EventParams("run_time_permissions", new Object[] { new LSL_Integer(0) }, Array.Empty<DetectParams>()));
     }
 
+    /// <summary>
+    /// Set this script's grant on its item in the prim's inventory, under the inventory's write lock, and say whether
+    /// the item is still there. It is gone when the script was removed meanwhile, for instance before the answer to its
+    /// question came. The lock is released however this ends: a lock left held here is never released by this thread,
+    /// and the next lock it takes on this inventory logs "already holds the write lock".
+    /// </summary>
+    /// <param name="granter">The agent granting, or null to keep the item's granter.</param>
+    private bool SetOwnPermissions(UUID? granter, int mask)
+    {
+        TaskInventoryDictionary inventory = m_host.TaskInventory;
+        inventory.LockItemsForWrite(true);
+        try
+        {
+            if (!inventory.TryGetValue(m_item.ItemID, out TaskInventoryItem item))
+                return false;
+            if (granter.HasValue)
+                item.PermsGranter = granter.Value;
+            item.PermsMask = mask;
+            return true;
+        }
+        finally
+        {
+            inventory.LockItemsForWrite(false);
+        }
+    }
+
     void handleScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
     {
         if (taskID != m_host.UUID)
@@ -4867,9 +4889,8 @@ public void llDetachFromAvatar()
         if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
             llReleaseControls();
 
-        m_host.TaskInventory.LockItemsForWrite(true);
-        m_host.TaskInventory[m_item.ItemID].PermsMask = answer;
-        m_host.TaskInventory.LockItemsForWrite(false);
+        if (!SetOwnPermissions(null, answer))
+            return;   // the script was removed meanwhile
 
         m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                 "run_time_permissions", new Object[] {
@@ -5572,6 +5593,42 @@ public void llDetachFromAvatar()
                 return user.Health;
         }
         return new LSL_Float(-1.0);
+    }
+
+    public void llSetHealth(LSL_String id, LSL_Float health)
+    {
+        // Math.Clamp does not sanitize NaN; a non-finite target must never
+        // reach ApplyDamage, where it would corrupt Health.
+        if (!float.IsFinite((float)health))
+            return;
+
+        if (!UUID.TryParse(id, out UUID agentId))
+            return;
+
+        ScenePresence presence = World.GetScenePresence(agentId);
+        if (presence is null || presence.IsChildAgent)
+            return;
+
+        if (!World.RegionInfo.RegionSettings.AllowDamage)
+            return;
+
+        // An absolute set is a damage of (current - target) through the one
+        // door; a heal is a negative amount. Invulnerable and god presences
+        // keep their health, as ApplyDamage rules.
+        presence.ApplyDamage(m_host.UUID, m_host.OwnerID, m_host.LocalId,
+            presence.Health - Math.Clamp((float)health, 0f, 100f), DamageEntry.TYPE_GENERIC, true);
+    }
+
+    public LSL_Rotation llGetAgentRot()
+    {
+        if (m_item.PermsGranter.IsZero())
+            return LSL_Rotation.Identity;
+
+        ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+        if (presence is null || presence.IsChildAgent)
+            return LSL_Rotation.Identity;
+
+        return new LSL_Rotation(presence.Rotation);
     }
 
     public void llTeleportAgentHome(string agent)
@@ -6772,7 +6829,7 @@ public void llDetachFromAvatar()
                 return "1";
 
             case "region_idle":
-                return "0";
+                return World.IsIdle ? "1" : "0";
 
             case "region_product_name":
                 if (World.RegionInfo.RegionType != String.Empty)
@@ -7839,6 +7896,50 @@ public void llDetachFromAvatar()
         return AttachmentsList;
     }
 
+    public LSL_List llGetAttachedListFiltered(LSL_Key id, LSL_List options)
+    {
+        if (!UUID.TryParse(id, out UUID avatarID) || !World.TryGetScenePresence(avatarID, out ScenePresence avatar) || avatar.IsDeleted)
+            return new LSL_List("NOT FOUND");
+        if (avatar.IsChildAgent || avatar.IsInTransit)
+            return new LSL_List("NOT ON REGION");
+
+        HashSet<int> points = new();
+        int flags = 0;
+        for (int i = 0; i + 1 < options.Length; i += 2)
+        {
+            if (options.Data[i] is not (int or LSL_Integer) || options.Data[i + 1] is not (int or LSL_Integer))
+                continue;
+            int argument = options.GetIntegerItem(i + 1);
+            switch (options.GetIntegerItem(i))
+            {
+                case ScriptBaseClass.FILTER_INCLUDE: points.Add(argument); break;
+                case ScriptBaseClass.FILTER_FLAGS: flags |= argument; break;
+            }
+        }
+
+        UUID experience = m_item?.ExperienceID ?? UUID.Zero;
+        bool showHuds = (flags & ScriptBaseClass.FILTER_FLAG_HUDS) != 0
+            && experience != UUID.Zero && World.ExperienceModule?.IsExperienceEnabled(experience) == true
+            && !World.RegionInfo.EstateSettings.BlockedExperiences.Contains(experience)
+            && CheckExperienceAccessAtPos(m_host.AbsolutePosition, experience)
+            && CheckExperienceAccessAtPos(avatar.AbsolutePosition, experience)
+            && World.ExperienceModule.GetExperiencePermission(avatarID, experience) == ExperiencePermission.Allowed;
+
+        LSL_List result = new();
+        foreach (var attachment in avatar.GetAttachments())
+        {
+            bool hud = attachment.HasPrivateAttachmentPoint;
+            if (points.Count > 0 && !points.Contains((int)attachment.AttachmentPoint)
+                && !(hud && points.Contains(ScriptBaseClass.ATTACH_ANY_HUD)))
+                continue;
+            if (hud && (!showHuds || !attachment.Parts.Any(part =>
+                part.Inventory.GetInventoryItems(InventoryType.LSL).Any(script => script.ExperienceID == experience))))
+                continue;
+            result.Add(new LSL_Key(attachment.UUID.ToString()));
+        }
+        return result;
+    }
+
     public virtual LSL_Integer llGetFreeMemory()
     {
         // Make scripts designed for Mono happy
@@ -8525,6 +8626,15 @@ public void llDetachFromAvatar()
         {
             m_host.ParentGroup.RootPart.SetVehicleFlags(flags, false);
         }
+    }
+
+    public LSL_Integer llGetVehicleFlags()
+    {
+        if (m_host.ParentGroup is null || m_host.ParentGroup.IsDeleted)
+            return 0;
+
+        SOPVehicle vehicle = m_host.ParentGroup.RootPart.VehicleParams;
+        return vehicle is null ? 0 : (int)vehicle.vd.m_flags;
     }
 
     public void llRemoveVehicleFlags(int flags)
@@ -14385,6 +14495,22 @@ public void llDetachFromAvatar()
         m_host.ParentGroup.HasGroupChanged = true;
     }
 
+    public LSL_List llGetPayPrice()
+    {
+        LSL_List result = new();
+        if (m_host.ParentGroup is null || m_host.ParentGroup.IsDeleted)
+        {
+            for (int i = 0; i < 5; i++)
+                result.Add(new LSL_Integer(-1));
+            return result;
+        }
+
+        foreach (int price in m_host.ParentGroup.RootPart.PayPrice)
+            result.Add(new LSL_Integer(price));
+
+        return result;
+    }
+
     public LSL_Vector llGetCameraPos()
     {
         bool is_experience = CheckExperiencePermissions();
@@ -14867,6 +14993,24 @@ public void llDetachFromAvatar()
     public LSL_Integer llGetUnixTime()
     {
         return Util.UnixTimeSinceEpoch();
+    }
+
+    public LSL_Integer llGetLocalTime()
+    {
+        return Util.UnixTimeSinceEpoch() + (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalSeconds;
+    }
+
+    public LSL_String llGetGroundTexture(LSL_Integer corner)
+    {
+        OpenSim.Framework.RegionSettings settings = World.RegionInfo.RegionSettings;
+        UUID textureId = Math.Clamp(corner, 0, 3) switch
+        {
+            0 => settings.TerrainTexture1,
+            1 => settings.TerrainTexture2,
+            2 => settings.TerrainTexture3,
+            _ => settings.TerrainTexture4,
+        };
+        return textureId.ToString();
     }
 
     public LSL_Integer llGetParcelFlags(LSL_Vector pos)
@@ -19022,10 +19166,8 @@ public void llDetachFromAvatar()
             {
                 SendExperienceEvent(ExperienceEvent.Permissions);
 
-                m_host.TaskInventory.LockItemsForWrite(true);
-                m_host.TaskInventory[m_item.ItemID].PermsGranter = agentID;
-                m_host.TaskInventory[m_item.ItemID].PermsMask = 408628;
-                m_host.TaskInventory.LockItemsForWrite(false);
+                if (!SetOwnPermissions(agentID, 408628))
+                    return;   // the script was removed meanwhile
 
                 m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                         "experience_permissions", new Object[] {
@@ -19076,8 +19218,7 @@ public void llDetachFromAvatar()
         if ((answer & ScriptBaseClass.PERMISSION_TAKE_CONTROLS) == 0)
             llReleaseControls();
 
-        m_host.TaskInventory.LockItemsForWrite(true);
-
+        // The Experience service and the script engine are called with the inventory lock released.
         if (answer != 0)
         {
             m_log.LogInformation("[EXPERIENCE] Permissions granted by {0} to {1}", client.AgentId, m_item.ExperienceID);
@@ -19085,8 +19226,8 @@ public void llDetachFromAvatar()
             World.ExperienceModule.SetExperiencePermission(client.AgentId, m_item.ExperienceID, ExperiencePermission.Allowed);
             SendExperienceEvent(ExperienceEvent.Permissions);
 
-            m_host.TaskInventory[m_item.ItemID].PermsMask = 408628;
-            m_host.TaskInventory[m_item.ItemID].PermsGranter = client.AgentId;
+            if (!SetOwnPermissions(client.AgentId, 408628))
+                return;   // the script was removed meanwhile
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                 "experience_permissions", new Object[] {
@@ -19095,8 +19236,8 @@ public void llDetachFromAvatar()
         }
         else
         {
-            m_host.TaskInventory[m_item.ItemID].PermsMask = 0;
-            m_host.TaskInventory[m_item.ItemID].PermsGranter = UUID.Zero;
+            if (!SetOwnPermissions(UUID.Zero, 0))
+                return;   // the script was removed meanwhile
 
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                 "experience_permissions_denied", new Object[] {
@@ -19104,8 +19245,6 @@ public void llDetachFromAvatar()
                     new LSL_Integer(ScriptBaseClass.XP_ERROR_NOT_PERMITTED)},
                     new DetectParams[0]));
         }
-
-        m_host.TaskInventory.LockItemsForWrite(false);
     }
 
     public LSL_Integer llAgentInExperience(string agent)

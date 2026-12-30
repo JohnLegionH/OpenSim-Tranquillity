@@ -472,11 +472,13 @@ public class LocalConsole : CommandConsole
 
     public override string ReadLine(string p, bool isCommand, bool e)
     {
-        // With the input redirected (a server started detached, or fed from a file or a pipe) there are no keys to
-        // read and the cursor calls below fail. Read whole lines as the basic console does, which also notes the
-        // end of the input once and reads nothing more.
+        // This console reads keys, which cannot be done when standard input is not a terminal: there is nothing it
+        // can read.
         if (System.Console.IsInputRedirected)
-            return base.ReadLine(p, isCommand, e);
+        {
+            InputEnded = true;
+            return string.Empty;
+        }
 
         m_cursorXPosition = 0;
         prompt = p;
@@ -607,7 +609,7 @@ public class LocalConsole : CommandConsole
 
                     if (isCommand)
                     {
-                        string[] cmd = Commands.Resolve(Parser.Parse(commandLine));
+                        string[] cmd = RunTypedCommand(commandLine);
 
                         if (cmd.Length != 0)
                         {

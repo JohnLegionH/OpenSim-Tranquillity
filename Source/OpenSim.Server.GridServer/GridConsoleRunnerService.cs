@@ -104,9 +104,12 @@ public sealed class GridConsoleRunnerService : BackgroundService
                 {
                     _serverBase.Console.Prompt();
 
-                    // The input has ended: the console has said so once; reading it again would only repeat the failure.
-                    if (_serverBase.Console.InputClosed)
+                    // Asking again would return at once, again and again, filling the log.
+                    if (_serverBase.Console.InputEnded)
+                    {
+                        _logger.LogInformation("[CONSOLE]: The console has no more input (standard input ended or is not a terminal), so no more commands are read from it. Use --background to run without a console.");
                         break;
+                    }
                 }
                 catch (Exception) when (shutdownToken.IsCancellationRequested)
                 {

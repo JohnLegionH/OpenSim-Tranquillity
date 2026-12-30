@@ -675,6 +675,8 @@ public class SceneGraph
     protected internal void AddPhysicalPrim(int number)
     {
         Interlocked.Add(ref m_physicalPrim, number);
+        if (number > 0)
+            m_parentScene.WakeFromIdle("object became physical");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -718,6 +720,11 @@ public class SceneGraph
             IClientAPI client, AvatarAppearance appearance, PresenceType type)
     {
         ScenePresence presence = new(client, m_parentScene, appearance, type);
+
+        // The client is told its presence before anything can find the presence in the scene. A crossing's child
+        // agent update waits for the presence and takes it as soon as it is here (WaitGetScenePresence), on another
+        // thread: it got one whose client still had no SceneAgent, and the modules it runs failed on it.
+        client.SceneAgent = presence;
 
         bool entered = false;
         try

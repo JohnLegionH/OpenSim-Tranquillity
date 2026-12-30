@@ -80,9 +80,12 @@ public sealed class RegionConsoleRunnerService : BackgroundService
                     ICommandConsole console = MainConsole.Instance;
                     console?.Prompt();
 
-                    // The input has ended: the console has said so once; reading it again would only repeat the failure.
-                    if (console?.InputClosed == true)
+                    // Asking again would return at once, again and again, filling the log.
+                    if (console != null && console.InputEnded)
+                    {
+                        _logger.LogInformation("[CONSOLE]: The console has no more input (standard input ended or is not a terminal), so no more commands are read from it. Use --background to run without a console.");
                         break;
+                    }
                 }
                 catch (Exception) when (shutdownToken.IsCancellationRequested)
                 {

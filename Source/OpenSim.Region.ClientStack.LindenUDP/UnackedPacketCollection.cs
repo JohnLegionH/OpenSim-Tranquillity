@@ -75,6 +75,8 @@ public sealed class UnackedPacketCollection
     public void Clear()
     {
         m_cleared = true;
+        // Emptied, not dropped: the client's close clears this while the outgoing thread can still be counting it
+        // (DequeueOutgoing) and acks for the client can still come in. Null queues failed both.
         m_packets.Clear();
         m_pendingAdds = new LocklessQueue<OutgoingPacket>();
         m_pendingAcknowledgements = new LocklessQueue<PendingAck>();
