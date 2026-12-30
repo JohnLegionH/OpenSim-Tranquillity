@@ -32,7 +32,7 @@ public class SettingsTests
         Assert.False(s.Enabled);
         Assert.Equal("ScriptEngines", s.ScriptEnginesPath);
         Assert.Equal(1, s.WorkerThreads);
-        Assert.Equal(ThreadPriority.Lowest, s.SchedulerThreadPriority);
+        Assert.Equal(ThreadPriority.Normal, s.SchedulerThreadPriority);
         Assert.Equal(2.0, s.QuantaMs);
         Assert.Equal(128, s.MemoryLimitKiB);
         Assert.Equal(0.1, s.MinTimerInterval, 6);

@@ -104,6 +104,56 @@ public class SchedulerFairnessTests
     }
 
     [RequiresNativeFact]
+    public void AScriptThatRepeatsAWaitingCallSleepsAsLongAsItHeldTheWorker()
+    {
+        using var h = new SchedulerHarness(quantaMs: 2.0);
+        SchedulerScript s = h.AddAndStart("while true do ossl.Await(60) ossl.Count() end");
+
+        // Ten turns with the clock at each script's wake: what it slept is never less than what it held, so it takes at most
+        // half of its worker.
+        double slept = 0;
+        for (int turn = 0; turn < 10; turn++)
+        {
+            h.Passes(1);
+            Assert.Equal(ScriptRunState.Sleeping, s.State);
+            double sleep = s.SleepUntil - h.Clock.Now;
+            slept += sleep;
+            h.Clock.Now += sleep + 0.001;
+        }
+
+        Assert.True(slept >= h.WaitedSeconds * 0.95, $"slept {slept:0.000} s for {h.WaitedSeconds:0.000} s of holding the worker");
+        Assert.Equal(0, s.Punishments);
+        Assert.NotEqual(ScriptRunState.Faulted, s.State);
+    }
+
+    [RequiresNativeFact]
+    public void AWaitingCallNeverCountsTowardsTheKill()
+    {
+        using var h = new SchedulerHarness(quantaMs: 2.0, configure: o => o.KillAfterPunishments = 2);
+        SchedulerScript s = h.AddAndStart("while true do ossl.Await(20) ossl.Count() end");
+
+        Assert.True(h.PumpAdvancing(() => h.CountOf(s) >= 8), "the script stopped running: " + h.CountOf(s) + " calls");
+
+        Assert.Equal(0, s.Punishments);
+        Assert.NotEqual(ScriptRunState.Faulted, s.State);
+        Assert.True(h.WaitedSeconds > 0.1);
+    }
+
+    [RequiresNativeFact]
+    public void TheSleepForAWaitingCallEndsAfterTheTimeItHeldTheWorker()
+    {
+        using var h = new SchedulerHarness(quantaMs: 2.0);
+        SchedulerScript s = h.AddAndStart("ossl.Await(100) for _ = 1, 2 do end ossl.Count()");
+        h.Passes(1);
+        Assert.Equal(ScriptRunState.Sleeping, s.State);
+
+        h.Advance(h.WaitedSeconds * 0.5);
+        Assert.Equal(0, h.CountOf(s));
+        h.Advance(h.WaitedSeconds);
+        Assert.Equal(1, h.CountOf(s));
+    }
+
+    [RequiresNativeFact]
     public void ADelayTheScriptAskedForIsServedOnceAndIsNotCountedAsPunishment()
     {
         using var h = new SchedulerHarness();

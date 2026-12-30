@@ -253,6 +253,9 @@ namespace SLua.ScriptEngine
 
         internal void ClearHostCall() => LastHostFunction = null;
 
+        /// <summary>For a host function (a test's) whose time off the processor is the system's doing and not a wait of the call.</summary>
+        internal void CallTimeIsTheSystems() { }
+
         /// <summary>The region log, set by the worker that runs the script's steps; null when none was given.</summary>
         internal FailureLog HostLog { get; set; }
 
