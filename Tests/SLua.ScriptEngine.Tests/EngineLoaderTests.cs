@@ -175,6 +175,27 @@ public class EngineLoaderTests
     }
 
     [Fact]
+    public void TheRegionsOfOneProcessShareOneCacheSoItsBoundHoldsForTheFolder()
+    {
+        using var dir = new TempFolder();
+        var source = new IniConfigSource();
+        IConfig section = source.AddConfig(EngineIdentity.ConfigSection);
+        section.Set("ScriptEnginesPath", dir.Path);
+        section.Set("CompileCacheMaxMegabytes", "1");
+        SLuaSettings settings = SLuaSettings.Read(source, new RecordingLog());
+        var log = new RecordingLog();
+        CompileCache first = SLuaEngine.CacheFor(settings, "stamp", log), second = SLuaEngine.CacheFor(settings, "stamp", log);
+        var asset = new byte[400 * 1024];
+
+        first.Put("one", ScriptLanguage.Slua, asset);
+        second.Put("two", ScriptLanguage.Slua, asset);
+        first.Put("three", ScriptLanguage.Slua, asset);
+
+        long total = new DirectoryInfo(CompileCache.DirectoryFor(settings)).GetFiles().Sum(f => f.Length);
+        Assert.InRange(total, 1, 1024 * 1024);
+    }
+
+    [Fact]
     public void RemovingTheRegionDisposesTheLoader()
     {
         var rig = new Rig();
@@ -251,7 +272,6 @@ public class EngineErrorsTests
         UUID item = UUID.Random();
         rig.Rez(item, "//InWorldz.Phlox:\nthis is not a script at all (((");
         Assert.Empty(rig.Engine.GetScriptErrors(item));
-        Assert.False(rig.Loader.IsLoading(item));
         Assert.False(rig.Loader.IsCompiled(item));
     }
 }

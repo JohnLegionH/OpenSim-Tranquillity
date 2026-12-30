@@ -56,8 +56,6 @@ namespace SLua.ScriptEngine
             m_log = log;
         }
 
-        public string Directory => m_directory;
-
         /// <summary>What the stamp carries for the bound function list while the engine binds no host functions.</summary>
         public const string NoBoundFunctions = "none";
 

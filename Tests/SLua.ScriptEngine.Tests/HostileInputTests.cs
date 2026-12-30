@@ -94,7 +94,6 @@ public class HostileInputTests
         CompileResult r = Compile("--!slua\n" + source);
         Assert.False(r.Success);
         Assert.NotEmpty(r.Errors);
-        Assert.False(r.Refused);
     }
 
     [RequiresNativeFact]

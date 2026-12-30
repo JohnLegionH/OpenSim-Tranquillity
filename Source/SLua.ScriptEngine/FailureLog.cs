@@ -13,7 +13,7 @@ namespace SLua.ScriptEngine
 {
     /// <summary>
     /// Writes failures of a script (a compiler crash) to the region log, at most
-    /// one full Error entry per key per window (60 seconds by default). A script that fails on every event would otherwise write a stack
+    /// one full Error entry per key per window (60 seconds by default). A script that fails on every compile would otherwise write a stack
     /// trace for each one. Failures inside the window are counted; the next entry for that key says how many were left out.
     /// </summary>
     internal sealed class FailureLog

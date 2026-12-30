@@ -44,7 +44,6 @@ public class ScriptCompilerTests
         Assert.Equal(ScriptLanguage.Slua, r.Language);
         Assert.NotEmpty(r.Asset);
         Assert.Empty(r.Errors);
-        Assert.False(r.Refused);
     }
 
     [RequiresNativeFact]
@@ -126,7 +125,6 @@ public class ScriptCompilerTests
         string source = "default\n{\n    state_entry()\n    {\n        osGetGridName();\n        iwFoo();\n        botBar();\n    }\n}\n";
         CompileResult r = new ScriptCompiler().Compile(source);
         Assert.False(r.Success);
-        Assert.True(r.Refused);
         Assert.Null(r.Asset);
         string message = string.Join("\n", r.Errors.Select(e => e.Message));
         Assert.Contains("osGetGridName", message);
@@ -140,7 +138,6 @@ public class ScriptCompilerTests
     {
         CompileResult r = Compile("default\n{\n    state_entry()\n    {\n        llNoSuch();\n    }\n}\n");
         Assert.False(r.Success);
-        Assert.False(r.Refused);
     }
 
     [RequiresNativeFact]
@@ -148,7 +145,6 @@ public class ScriptCompilerTests
     {
         CompileResult r = Compile("--!slua\nossl.GetGridName()\n");
         Assert.True(r.Success);
-        Assert.False(r.Refused);
     }
 
     // ---- what the first line means ----

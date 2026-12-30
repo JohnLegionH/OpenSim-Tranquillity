@@ -127,11 +127,30 @@ namespace SLua.ScriptEngine
 
         public void RegionLoaded(Scene scene) { }
 
+        /// <summary>The caches of this process, by folder, runtime stamp and bound.</summary>
+        private static readonly Dictionary<(string, string, long), CompileCache> s_caches = new Dictionary<(string, string, long), CompileCache>();
+
+        /// <summary>
+        /// The cache of the engine's folder. A cache counts the entries it wrote and those it found at its first write,
+        /// so the regions of one process share one: with one each, the folder could grow to the bound once per region.
+        /// </summary>
+        internal static CompileCache CacheFor(SLuaSettings settings, string stamp, IEngineLog log)
+        {
+            string directory = System.IO.Path.GetFullPath(CompileCache.DirectoryFor(settings));
+            long maxBytes = settings.CompileCacheMaxMegabytes * 1024L * 1024L;
+            lock (s_caches)
+            {
+                if (!s_caches.TryGetValue((directory, stamp, maxBytes), out CompileCache cache))
+                    s_caches[(directory, stamp, maxBytes)] = cache = new CompileCache(directory, stamp, log, maxBytes);
+                return cache;
+            }
+        }
+
         /// <summary>The loader the engine runs with: the compile cache in the engine's folder (unless switched off) and the region's asset service for text.</summary>
         private static IScriptLoader DefaultLoader(SLuaSettings settings, IEngineLog log, Scene scene)
         {
             CompileCache cache = settings.CompileCache
-                ? new CompileCache(CompileCache.DirectoryFor(settings), CompileCache.MakeStamp(Host.Version(), CompileCache.NoBoundFunctions), log, settings.CompileCacheMaxMegabytes * 1024L * 1024L)
+                ? CacheFor(settings, CompileCache.MakeStamp(Host.Version(), CompileCache.NoBoundFunctions), log)
                 : null;
             var compiler = new ScriptCompiler(null, null, log, cache);
             return new ScriptLoader(compiler, new SceneTextSource(scene.AssetService), log, ownsCompiler: true);

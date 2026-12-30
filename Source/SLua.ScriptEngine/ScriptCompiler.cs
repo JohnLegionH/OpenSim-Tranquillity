@@ -71,14 +71,12 @@ namespace SLua.ScriptEngine
         }
 
         /// <summary>Compile source text as the language its first line (or, without one, its content) selects. Never throws for bad input.</summary>
-        public CompileResult Compile(string source) => Compile(source, ScriptCompileTarget.Unspecified);
-
         /// <summary>
         /// As above, but a compile target the viewer's editor saved the script with decides the language: SLua for
         /// <see cref="ScriptCompileTarget.Luau"/>, LSL for <see cref="ScriptCompileTarget.LslOnLuau"/>, whatever the first
         /// line says. For SLua a first line that names an engine ("//Name:") is blanked, as this engine's own header is.
         /// </summary>
-        public CompileResult Compile(string source, ScriptCompileTarget target)
+        public CompileResult Compile(string source, ScriptCompileTarget target = ScriptCompileTarget.Unspecified)
         {
             source ??= string.Empty;
             // A byte order mark in front of the text (an editor or an upload put it there) is no part of the script.
@@ -126,7 +124,6 @@ namespace SLua.ScriptEngine
                 {
                     Language = language,
                     Errors = CapErrors(errors),
-                    Refused = isRefusal,
                 };
             }
             catch (Exception e) when (e is not ObjectDisposedException)

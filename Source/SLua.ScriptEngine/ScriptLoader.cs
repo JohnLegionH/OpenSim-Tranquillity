@@ -102,7 +102,7 @@ namespace SLua.ScriptEngine
 
         public event Action<LoadFailure> FailureUnclaimed;
 
-        /// <summary>How long a compile failure is held for an editor to collect before the owner is told.</summary>
+        /// <summary>How long a compile failure is held for an editor to collect before it goes to the log.</summary>
         public TimeSpan UnclaimedGrace { get; set; } = TimeSpan.FromSeconds(2);
 
         public ScriptLoader(ScriptCompiler compiler, IScriptTextSource assets, IEngineLog log, bool ownsCompiler = false)
@@ -142,11 +142,6 @@ namespace SLua.ScriptEngine
                 m_compiled.Remove(itemID);
                 Monitor.PulseAll(m_lock);
             }
-        }
-
-        public bool IsLoading(UUID itemID)
-        {
-            lock (m_lock) return m_inFlight.TryGetValue(itemID, out int n) && n > 0;
         }
 
         public bool IsCompiled(UUID itemID)

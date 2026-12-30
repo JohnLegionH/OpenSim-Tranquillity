@@ -144,7 +144,6 @@ public class ScriptLoaderTests
 
         // The native compile is still held, and the caller has its answer: it did not wait for the compile.
         Assert.True(serial > 0);
-        Assert.True(rig.Loader.IsLoading(item));
         Assert.False(rig.Loader.IsCompiled(item));
         gate.Set();
         Assert.Empty(rig.Loader.WaitForCompileErrors(item, Wait));

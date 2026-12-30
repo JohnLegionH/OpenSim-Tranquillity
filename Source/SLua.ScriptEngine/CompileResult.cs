@@ -30,9 +30,6 @@ namespace SLua.ScriptEngine
         /// <summary>The errors, in source order; empty on success.</summary>
         public IReadOnlyList<CompileError> Errors { get; init; } = System.Array.Empty<CompileError>();
 
-        /// <summary>LSL that calls an os*, iw* or bot* function, which the runtime's compiler refuses.</summary>
-        public bool Refused { get; init; }
-
         /// <summary>The asset came from the compile cache and nothing was compiled.</summary>
         public bool FromCache { get; init; }
 
