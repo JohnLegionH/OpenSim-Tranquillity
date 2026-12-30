@@ -96,12 +96,20 @@ public class SensorAndHttpTests
     {
         using EngineRig rig = RigWithTarget(out _);
         UUID item = rig.Rez(Slua(
-            "local n = 0\nLLEvents:on('sensor', function(d) n = n + 1 ossl.Mark('s' .. n) if n == 3 then ll.SensorRemove() end end)\n" +
+            "local n = 0\nLLEvents:on('sensor', function(d) n = n + 1 ossl.Mark('s' .. n) if n == 3 then ll.SensorRemove() ossl.Mark('removed') end end)\n" +
+            "LLEvents:on('changed', function(c) if c == 1000000 then ossl.Mark('drained') end end)\n" +
             "ll.SensorRepeat('Sensor Target', NULL_KEY, " + Passive + ", 20.0, PI, 0.5)\n"));
 
         Heard(rig, item, "s3");
-        Thread.Sleep(1500);   // a real wait: it proves no fourth sensor comes after the removal
-        Assert.DoesNotContain("s4", rig.MarksOf(item));
+        Heard(rig, item, "removed");
+        Assert.True(SchedulerHarness.WaitFor(() => Sensors(rig, item).Length == 0), "the sensor is still set");
+        // A sensor event that was queued before the removal is still delivered. The queue keeps its order, so once an event posted
+        // now has been handled, every one of those has been too.
+        Assert.True(rig.Engine.PostScriptEvent(item, "changed", new object[] { 1000000 }));
+        Heard(rig, item, "drained");
+        string[] delivered = rig.MarksOf(item);
+        Thread.Sleep(1500);   // a real wait: it proves no further sensor comes after the removal
+        Assert.Equal(delivered, rig.MarksOf(item));
     }
 
     // ---- a script's sensors end with the script ----
