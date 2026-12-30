@@ -801,9 +801,6 @@ public class CommandConsole : ConsoleBase, ICommandConsole
     /// </summary>
     public void Prompt()
     {
-        if (m_inputClosed)
-            return;
-
         string line = ReadLine(DefaultPrompt + "# ", true, true);
 
         if (!string.IsNullOrEmpty(line))
@@ -839,9 +836,6 @@ public class CommandConsole : ConsoleBase, ICommandConsole
 
     public override string ReadLine(string p, bool isCommand, bool e)
     {
-        if (m_inputClosed)
-            return String.Empty;
-
         System.Console.Write("{0}", p);
         string cmdinput = System.Console.ReadLine();
 
