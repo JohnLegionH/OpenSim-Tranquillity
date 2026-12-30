@@ -4200,6 +4200,7 @@ public partial class Scene : SceneBase
         lock (m_removeClientPrivLock)
         {
             bool isChildAgent = false;
+            bool alreadyCounted = false;
 
             ScenePresence avatar = GetScenePresence(agentID);
 
@@ -4238,6 +4239,7 @@ public partial class Scene : SceneBase
                 }
 
                 m_sceneGraph.removeUserCount(!isChildAgent);
+                alreadyCounted = true;
 
                 if (closeChildAgents && !isChildAgent)
                 {
@@ -4288,7 +4290,7 @@ public partial class Scene : SceneBase
                     // scene with possibly bad effects (e.g. continually timing out on unacked packets and triggering
                     // the same cleanup exception continually.
                     m_authenticateHandler.RemoveCircuit(acd);
-                    m_sceneGraph.RemoveScenePresence(agentID);
+                    m_sceneGraph.RemoveScenePresence(agentID, alreadyCounted);
                     m_clientManager.Remove(agentID);
                     if (m_capsModule is not null)
                     {
