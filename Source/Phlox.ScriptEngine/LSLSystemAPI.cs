@@ -115,7 +115,8 @@ namespace Phlox.ScriptEngine
                             ScenePresence sp = World?.GetScenePresence(id);
                             return sp == null || sp.IsChildAgent;
                         }
-                        if (data != DATA_NAME && data != DATA_BORN && data != DATA_ACCOUNT_TYPE) return false;   // no account lookup
+                        if (data != DATA_NAME && data != DATA_BORN && data != DATA_ACCOUNT_TYPE && data != DATA_PAYINFO)
+                            return false;                                      // no account lookup
                         if (data == DATA_NAME && World?.GetScenePresence(id) != null) return false;
                         return !AccountCached(id, requireAccount: false);
                     }
@@ -154,7 +155,8 @@ namespace Phlox.ScriptEngine
                         return !AccountCached(m_host.OwnerID, requireAccount: false);
                     }
                     case "llRequestPermissions":
-                        return !AccountCached(m_host.ParentGroup.RootPart.OwnerID, requireAccount: false);
+                        return !AccountCached(m_host.ParentGroup.RootPart.OwnerID, requireAccount: false)
+                            || ReadsMuteList(a[0] as string, Convert.ToInt32(a[1]));
                     case "llGetNotecardLineSync":
                     case "llFindNotecardTextSync":
                     {
@@ -179,6 +181,23 @@ namespace Phlox.ScriptEngine
                 return true;
             }
         }
+
+        /// <summary>
+        /// Will llRequestPermissions read the agent's mute list (<see cref="IsScriptMuted"/>)? Only for a request that
+        /// puts a question to an avatar here other than the owner, in a region with a mute service, which is not cached.
+        /// </summary>
+        private bool ReadsMuteList(string agent, int perm)
+        {
+            if (!UUID.TryParse(agent, out UUID id) || id == UUID.Zero || id == m_host.OwnerID) return false;
+            if (IsTempAttachment(m_host.ParentGroup)) perm &= ~PERMISSION_TELEPORT;
+            if (perm == 0 || World?.RequestModuleInterface<IMuteListService>() == null) return false;
+            int implicitPerms = GetImplicitPermissions(null, id);
+            if (implicitPerms != 0 && (perm & ~implicitPerms) == 0) return false;   // granted with no question
+            return World.GetScenePresence(id) != null;
+        }
+
+        public int DeferralTicket(string fn)
+            => fn == "llRequestPermissions" ? System.Threading.Interlocked.Increment(ref m_permRequestTicket) : 0;
 
         /// <summary>Is an answer for this account already in the local user-account cache?</summary>
         private bool AccountCached(UUID id, bool requireAccount)
@@ -3173,6 +3192,12 @@ namespace Phlox.ScriptEngine
         private readonly object m_permRequestLock = new object();
 
         /// <summary>
+        /// Moves on with every llRequestPermissions and whenever waiting requests end. A request on the service lane
+        /// that no longer holds the current value was reset, unloaded or replaced by a newer one: it does nothing more.
+        /// </summary>
+        private int m_permRequestTicket;
+
+        /// <summary>
         /// Every permission request still waiting for its answer ends, from llRequestPermissions and from
         /// llRequestExperiencePermissions: the answer handlers are unhooked and the Experience request's timeout is
         /// stopped, so a late answer installs nothing and posts no event. The llRequestExperiencePermissions page
@@ -3187,6 +3212,7 @@ namespace Phlox.ScriptEngine
             {
                 ClearWaitingForScriptAnswer(m_waitingForScriptAnswer);
                 m_requestedPerms = 0;
+                System.Threading.Interlocked.Increment(ref m_permRequestTicket);
             }
             CancelPendingExperiencePerm();
         }
@@ -3323,6 +3349,12 @@ namespace Phlox.ScriptEngine
         {
             if (!UUID.TryParse(agent, out UUID agentID)) return;
             if (!IsOurs()) return;   // No question for an instance the region let go: no answer to it could be kept
+            // On the service lane the script may have been reset or removed since it asked. An inline call is a new
+            // request, which ends any older one still on the lane.
+            int? ticket = InWorldz.Phlox.Glue.SyscallContext.Current?.Ticket;
+            if (ticket == null) System.Threading.Interlocked.Increment(ref m_permRequestTicket);
+            bool Ended() => ticket != null && ticket.Value != System.Threading.Volatile.Read(ref m_permRequestTicket);
+            if (Ended()) return;
             UUID invItemID = InventorySelf();
             if (invItemID == UUID.Zero) return;
             TaskInventoryItem item;
@@ -3370,7 +3402,9 @@ namespace Phlox.ScriptEngine
 
             // Halcyon :4565-4571, only when a dialog would be sent: someone who muted the owner or the object
             // gets none, and the request ends unanswered (no run_time_permissions).
-            if (IsScriptMuted(agentID))
+            bool muted = IsScriptMuted(agentID);
+            if (Ended()) return;
+            if (muted)
             {
                 EndPermissions(ALL_PERMISSIONS, releaseControls: true, forgetControls: true);
                 return;
@@ -3387,6 +3421,7 @@ namespace Phlox.ScriptEngine
 
             lock (m_permRequestLock)
             {
+                if (Ended()) return;
                 if (m_waitingForScriptAnswer != presence.ControllingClient)
                 {
                     ClearWaitingForScriptAnswer(m_waitingForScriptAnswer);

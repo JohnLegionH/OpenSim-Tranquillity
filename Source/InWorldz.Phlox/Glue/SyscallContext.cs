@@ -49,6 +49,8 @@ namespace InWorldz.Phlox.Glue
 
         public readonly UUID ItemId;
         public readonly int Seq;
+        /// <summary><see cref="ISyscallDeferralAdvisor.DeferralTicket"/>, as it was when the call was handed over.</summary>
+        public int Ticket;
         public int DelayMs;
         public object Result;
         public bool HasResult;
@@ -112,5 +114,11 @@ namespace InWorldz.Phlox.Glue
     public interface ISyscallDeferralAdvisor
     {
         bool NeedsService(string functionName, object[] args);
+
+        /// <summary>
+        /// Taken on the scheduler thread as a call is handed to the service lane, so that the call can tell later
+        /// whether what it was made for has ended meanwhile. 0 for a call that needs no such check.
+        /// </summary>
+        int DeferralTicket(string functionName) => 0;
     }
 }

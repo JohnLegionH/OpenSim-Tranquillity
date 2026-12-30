@@ -1146,7 +1146,8 @@ private static string ConvToString(object o)
             Func<object> body = !hasValue ? call
                 : () => call() ?? throw new VM.VMException("Attempt to push null operand.\n" + fn + " returned no value");
             var state = self._interpreter.ScriptState;
-            var ctx = new SyscallContext(self._interpreter.ItemId, state.SyscallSeq = SyscallContext.NextSeq());
+            var ctx = new SyscallContext(self._interpreter.ItemId, state.SyscallSeq = SyscallContext.NextSeq())
+                { Ticket = advisor.DeferralTicket(fn) };
             state.RunState = VM.RuntimeState.Status.Syscall;
             self.DeferServiceCall(new DeferredServiceCall(ctx, fn, failure, body));
         }
