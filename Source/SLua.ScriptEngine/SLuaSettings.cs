@@ -36,7 +36,7 @@ namespace SLua.ScriptEngine
         /// <summary>Worker threads per region, each with its own VM.</summary>
         public int WorkerThreads { get; private set; } = 1;
 
-        public ThreadPriority SchedulerThreadPriority { get; private set; } = ThreadPriority.Lowest;
+        public ThreadPriority SchedulerThreadPriority { get; private set; } = ThreadPriority.Normal;
 
         /// <summary>Run window per script step, in milliseconds.</summary>
         public double QuantaMs { get; private set; } = 2.0;

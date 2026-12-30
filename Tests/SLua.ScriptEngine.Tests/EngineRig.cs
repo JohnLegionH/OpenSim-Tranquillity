@@ -77,7 +77,7 @@ internal sealed class EngineRig : IDisposable
                 }
                 else
                     options.VmFactory = MakeVm;
-                // At the engine's default (Lowest) a busy test machine can leave a worker unscheduled past a test's wait.
+                // Stated here so that no operator default can change whether a test's wait is long enough.
                 options.ThreadPriority = System.Threading.ThreadPriority.Normal;
                 tweak?.Invoke(options);
                 return Scheduler = new SLuaScheduler(options);

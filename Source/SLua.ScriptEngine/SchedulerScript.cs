@@ -253,8 +253,22 @@ namespace SLua.ScriptEngine
 
         internal void ClearHostCall() => LastHostFunction = null;
 
+        /// <summary>Worker only: the seconds this turn's host calls held the worker without using the processor (waits for a service, a database, a lock).</summary>
+        internal double HostWaitSeconds;
+        private bool m_callTimeIsTheSystems;
+
         /// <summary>For a host function (a test's) whose time off the processor is the system's doing and not a wait of the call.</summary>
-        internal void CallTimeIsTheSystems() { }
+        internal void CallTimeIsTheSystems() => m_callTimeIsTheSystems = true;
+
+        /// <summary>Records how long one host call held the worker and how much processor time it used; NaN where that cannot be read, and nothing is counted.</summary>
+        internal void CountHostCallTime(double wallSeconds, double cpuSeconds)
+        {
+            bool system = m_callTimeIsTheSystems;
+            m_callTimeIsTheSystems = false;
+            double waited = wallSeconds - cpuSeconds;
+            if (!system && waited > 0)
+                HostWaitSeconds += waited;
+        }
 
         /// <summary>The region log, set by the worker that runs the script's steps; null when none was given.</summary>
         internal FailureLog HostLog { get; set; }

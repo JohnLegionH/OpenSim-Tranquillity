@@ -298,8 +298,21 @@ static unsafe class HostEntry
             var vm = (Vm)GCHandle.FromIntPtr((IntPtr)user).Target;
             Value[] a = new Value[nargs];
             for (int k = 0; k < nargs; k++) a[k] = Native.ToManaged(args[k]);
-            SLua.ScriptEngine.SchedulerScript.Current?.NoteHostCall(vm.NameOf(fnId));
-            Value[] r = vm.Fn(fnId)(tag, a);
+            var script = SLua.ScriptEngine.SchedulerScript.Current;
+            script?.NoteHostCall(vm.NameOf(fnId));
+            // The wall interval holds the processor interval, so a call that only computes never shows a wait.
+            long from = script == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
+            double cpuFrom = script == null ? 0 : SLua.ScriptEngine.ThreadCpuClock.Seconds();
+            Value[] r;
+            try { r = vm.Fn(fnId)(tag, a); }
+            finally
+            {
+                if (script != null)
+                {
+                    double cpu = SLua.ScriptEngine.ThreadCpuClock.Seconds() - cpuFrom;
+                    script.CountHostCallTime((System.Diagnostics.Stopwatch.GetTimestamp() - from) / (double)System.Diagnostics.Stopwatch.Frequency, cpu);
+                }
+            }
             if (ReferenceEquals(r, Host.Yield)) return Host.RetYield;
             if (r == null) return 0;
             int n = Math.Min(r.Length, maxRets);

@@ -849,6 +849,7 @@ namespace SLua.ScriptEngine
             s.Dispatching = dispatching;
             s.WaitRequested = false;
             s.AskedSeconds = 0;
+            s.HostWaitSeconds = 0;
             s.ClearHostCall();
             double cpuStart = ThreadCpuClock.Seconds();
             try
@@ -1016,6 +1017,11 @@ namespace SLua.ScriptEngine
             }
 
             double sleep = Math.Max(s.AskedSeconds + extra, backoff);
+            // A wait inside a host call is no overrun and never counts towards the kill, but it held the worker: the script
+            // sleeps at least that long, so the others get their turn and it takes at most about half of the worker. Under
+            // a millisecond in the turn is left alone.
+            if (s.HostWaitSeconds > SmallestPunishedQuanta)
+                sleep = Math.Max(sleep, s.HostWaitSeconds);
             if (sleep > 0)
                 s.SleepUntil = Now() + sleep;
             if (s.WaitRequested)

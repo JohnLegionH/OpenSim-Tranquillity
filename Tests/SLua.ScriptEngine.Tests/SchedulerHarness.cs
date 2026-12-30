@@ -79,7 +79,7 @@ internal sealed class SchedulerHarness : IDisposable
             MaxEventQueue = maxQueue,
             MemoryLimitBytes = memoryLimit,
             RunThreads = threads,
-            // At the engine's default (Lowest) a busy test machine can leave a worker unscheduled for seconds.
+            // Stated here so that no operator default can change how the tests are scheduled.
             ThreadPriority = ThreadPriority.Normal,
             Clock = clock ?? Clock,
             Log = Log,

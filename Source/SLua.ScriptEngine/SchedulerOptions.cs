@@ -84,7 +84,7 @@ namespace SLua.ScriptEngine
         /// <summary>An event or timer tick that wakes an idle script puts it at the front of the ring, at most once per ring cycle.</summary>
         public bool FrontOfRing { get; set; } = true;
 
-        public ThreadPriority ThreadPriority { get; set; } = ThreadPriority.Lowest;
+        public ThreadPriority ThreadPriority { get; set; } = ThreadPriority.Normal;
 
         /// <summary>Memory limit given to each script, in bytes; 0 is the library's default.</summary>
         public int MemoryLimitBytes { get; set; }

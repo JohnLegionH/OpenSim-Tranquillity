@@ -70,6 +70,17 @@ directory (auto-created): the compiled-bytecode cache and the script-state
 SQLite database. The paths, and what an upgrade does to the cache, are in
 [PhloxSetup.md](PhloxSetup.md).
 
+## Scheduling
+
+Scripts of a region share `[SLua] WorkerThreads` worker threads, at the priority `SchedulerThreadPriority` names (default
+`Normal`; .NET applies it on Windows). Each step of a script gets a run window of `QuantaMs`. A script whose own processor
+time runs well past its window is slept, and one that does so turn after turn is stopped. Time the system takes from a
+worker between host calls costs the script nothing.
+
+A host call that waits (for a service, a database, a lock) is not an overrun and never counts towards stopping a script.
+The script then sleeps at least as long as such calls held the worker in that turn, so one waiting script takes at most
+about half of a shared worker.
+
 ## Architecture note
 
 `PhloxEngine` (in `Source/Phlox.ScriptEngine`) registers as a region module by
