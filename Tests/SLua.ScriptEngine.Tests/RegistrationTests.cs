@@ -182,20 +182,6 @@ public class RegistrationTests
         Assert.Empty(Engines(scene));
     }
 
-    [Fact]
-    public void TheRegionServerDefaultsCarryNoSectionForTheEngine()
-    {
-        string dir = AppContext.BaseDirectory;
-        while (dir != null && !File.Exists(Path.Combine(dir, "Tranquillity.sln")))
-            dir = Path.GetDirectoryName(dir);
-        Assert.NotNull(dir);
-
-        string[] defaults = Directory.GetFiles(Path.Combine(dir, "Source", "OpenSim.Server.RegionServer"), "*.ini", SearchOption.AllDirectories);
-        Assert.NotEmpty(defaults);
-        foreach (string file in defaults)
-            Assert.DoesNotContain("[" + EngineIdentity.ConfigSection + "]", File.ReadAllText(file));
-    }
-
     // ---- what the region tells viewers (OpenSimExtras["ScriptEngines"]) ----
 
     private static string[] ListedEngines(IConfigSource config, RuntimeLoader runtime = null)

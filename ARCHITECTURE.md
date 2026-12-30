@@ -343,7 +343,7 @@ Every project in `Source/`, grouped. Paths are `Source/<name>/` unless stated.
 | --- | --- |
 | `OpenSim.Region.ScriptEngine.Shared` | Script API shared by engines: `Api/LSL_Api.cs`, `OSSL_Api.cs`, `LS_Api.cs`, `MOD_Api.cs`, `LSL_Types.cs`, engine interfaces. |
 | `OpenSim.Region.ScriptEngine.YEngine` | YEngine: compiles LSL to .NET IL (`MMR*` compiler, `XMR*` runtime). |
-| `SLua.ScriptEngine` | SLua region module, off unless `[SLua] Enabled = true`; loads the native `slua_shim` library kept under its `runtimes/` folder. Holds no scripts yet. |
+| `SLua.ScriptEngine` | SLua region module, off unless `[SLua] Enabled = true`; loads the native `slua_shim` library kept under its `runtimes/` folder. Takes the scripts that are its own, compiles them off the region's threads, keeps the compiled form in a cache under `<ScriptEnginesPath>/SLua/cache` and reports compile errors to the script editor. It does not run scripts yet. |
 | `Phlox.ScriptEngine` | Phlox region module (`PhloxEngine`) and its scheduler, loader and LSL system API. |
 | `InWorldz.Phlox` | Phlox compiler and bytecode VM for LSL, OSSL and SLua (`Compiler/`, `ByteCompiler/`, `VM/`, `SLua/`, `Glue/`). |
 | `InWorldz.Phlox.Tools` | Generator for Phlox glue code. Not in the solution. |

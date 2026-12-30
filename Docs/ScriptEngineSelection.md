@@ -23,12 +23,18 @@ the engine in this order and stops at the first step that gives an answer:
    settings below say. Editing a script gives it a new asset and so no saved state.
 3. **A claim.** A script with source is offered to each engine that can claim scripts (an engine that implements
    `IScriptEngineSelection`), in the order the engines are loaded; the first to say yes gets it. Phlox and YEngine
-   do not claim scripts.
+   do not claim scripts. The SLua engine claims a script whose first line is `--!slua`, while it is enabled and its
+   runtime is loaded; it claims no other script without an engine header.
 4. **The default.** `[Startup] DefaultScriptEngine`. Two files give it a value, and they differ: the shipped
    `Source/OpenSim.Server.RegionServer/AppData/RegionServerDefaults.ini` sets `DefaultScriptEngine = "InWorldz.Phlox"`,
    while the code default, used when no configuration sets the key (`Source/OpenSim.Region.Framework/Scenes/Scene.cs`),
    is `YEngine`. A region started from the shipped defaults file therefore defaults to Phlox; a host that supplies
    its own configuration without the key defaults to YEngine.
+
+**What the SLua engine does with a script today:** it compiles it, keeps the compiled form in its cache and reports
+compile errors to the script editor. It does not run scripts yet, so a script that is its own stays stopped. LSL that
+calls an `os*`, `iw*` or `bot*` function does not compile on it. With the engine off (`[SLua] Enabled` unset or
+`false`), a `--!slua` script goes where it went without the engine.
 
 An engine that is not a script-selection participant is unaffected: it is chosen by name, by saved state or as
 the default.
@@ -71,16 +77,14 @@ Second Life's script editor has a compiler list: LSL Legacy (`lsl2`), LSL on Mon
 - The choice is honoured only while the SLua engine is enabled and running; otherwise the script goes where the
   first line, saved state and the default put it, and the stored choice waits.
 - When the editor asks whether a script is running (`GetScriptRunning`), the reply (`ScriptRunningReply`) carries
-  `Mono`, `Luau` and `LuauLanguage` as the editor reads them, so its compiler list shows the saved choice. The
-  SLua engine answers for the scripts it runs; for a script without a stored choice it reports the language the
-  script was compiled as.
+  `Mono`, `Luau` and `LuauLanguage` as the editor reads them, so its compiler list shows the saved choice. An
+  engine answers for the scripts it runs; the SLua engine runs none yet and does not answer.
 
 ## Lua in the viewer
 
 A viewer enables the Lua entries of its compiler list, and creates new scripts with the Lua subtype, when the
-`SimulatorFeatures` capability has `LuaScriptsEnabled` set to true. The SLua engine adds that entry when
-`[SLua] Enabled` is true and the engine is working (its runtime loaded, and the region's world communication
-present); with the engine off the capability is as it was.
+`SimulatorFeatures` capability has `LuaScriptsEnabled` set to true. The SLua engine does not add that entry yet,
+because it does not run scripts.
 
 A new script created with the Lua subtype, in an object or in the avatar's inventory, gets a Lua default script
 instead of the LSL one (it says "Script running" on channel 0 when it starts, as the LSL default does), and the

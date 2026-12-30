@@ -6,6 +6,7 @@
  */
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace SLua.ScriptEngine.Bindings;
 
@@ -72,4 +73,26 @@ public static unsafe class Host
 
     /// <summary>The API version the loaded library reports. A host written for another version must not call it.</summary>
     public static int ApiVersion() => Native.slua_api_version();
+
+    /// <summary>Compiles source to an asset. Throws SluaException (code -5) with the compiler message on failure.</summary>
+    public static byte[] Compile(string source, bool lsl)
+    {
+        Init();
+        byte[] src = Encoding.UTF8.GetBytes(source);
+        byte* outp = null; nuint outLen = 0; byte* err = null;
+        int rc;
+        fixed (byte* sp = src)
+            rc = Native.slua_compile(sp, (nuint)src.Length, lsl ? 1 : 0, &outp, &outLen, &err);
+        try
+        {
+            if (rc != 0)
+                throw new SluaException("slua_compile", rc, err != null ? Marshal.PtrToStringUTF8((IntPtr)err) : null);
+            return new ReadOnlySpan<byte>(outp, (int)outLen).ToArray();
+        }
+        finally
+        {
+            if (outp != null) Native.slua_free(outp);
+            if (err != null) Native.slua_free(err);
+        }
+    }
 }

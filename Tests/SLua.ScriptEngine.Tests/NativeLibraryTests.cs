@@ -16,6 +16,24 @@ using Xunit;
 namespace SLua.ScriptEngine.Tests;
 
 /// <summary>
+/// A fact that needs the native library. The source tree holds it for win-x64 and linux-x64, and the build copies it
+/// beside the tests; SLUA_SHIM_PATH names another one (a folder, or the file) and takes precedence. The fact is
+/// skipped, with the reason, only on a platform the tree has no library for when SLUA_SHIM_PATH names none.
+/// </summary>
+public sealed class RequiresNativeFactAttribute : FactAttribute
+{
+    public RequiresNativeFactAttribute([CallerFilePath] string sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
+    {
+        string path = Environment.GetEnvironmentVariable("SLUA_SHIM_PATH");
+        bool named = !string.IsNullOrWhiteSpace(path)
+            && (File.Exists(path) || File.Exists(Path.Combine(path, NativeRuntime.LibraryFileName)));
+        if (!named && NativeRuntime.Rid != "win-x64" && NativeRuntime.Rid != "linux-x64")
+            Skip = "the source tree has no SLua native library for " + NativeRuntime.Rid + "; set SLUA_SHIM_PATH";
+    }
+}
+
+/// <summary>
 /// A fact about the native library the build copies from the source tree to its output. The tree holds it for
 /// win-x64 and linux-x64; on any other platform the fact is reported as skipped with the reason, not passed.
 /// </summary>
