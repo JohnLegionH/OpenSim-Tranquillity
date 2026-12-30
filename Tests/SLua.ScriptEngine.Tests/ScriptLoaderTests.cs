@@ -308,4 +308,43 @@ public class ScriptLoaderTests
         Assert.Equal(before.LiveImages, after.LiveImages);
         Assert.Equal(before.LiveVms, after.LiveVms);
     }
+
+    private static void Until(Func<bool> done)
+    {
+        Assert.True(SpinWait.SpinUntil(done, Wait), "not reached in time");
+    }
+
+    [Fact]
+    public void ASaveAnEditorWaitsForIsNotHeldBehindTheLoadsQueuedBeforeIt()
+    {
+        using var first = new ManualResetEventSlim();
+        using var rest = new ManualResetEventSlim();
+        var log = new RecordingLog();
+        using var compiler = new ScriptCompiler(null, (text, lsl) =>
+        {
+            if (text.Contains("first")) first.Wait(Wait);
+            else if (text.Contains("queued")) rest.Wait(Wait);
+            return new byte[] { 1 };
+        }, log);
+        using var loader = new ScriptLoader(compiler, new FakeAssets(), log);
+        void Queue(string source) => loader.Post(new LoadRequest { ItemID = UUID.Random(), AssetID = UUID.Random(), Source = source });
+        Queue("--!slua\n-- first\n");
+        for (int i = 0; i < 20; i++)
+            Queue($"--!slua\n-- queued {i}\n");
+
+        List<string> answer = null;
+        var editor = new Thread(() =>
+        {
+            UUID saved = UUID.Random();
+            loader.Post(new LoadRequest { ItemID = saved, AssetID = UUID.Random(), Source = "--!slua\n-- saved\n" });
+            answer = loader.WaitForCompileErrors(saved, TimeSpan.FromSeconds(5));
+        });
+        editor.Start();
+        Until(() => editor.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin));
+        first.Set(); // the compile under way ends; every queued one would now be held
+
+        Assert.True(editor.Join(Wait));
+        rest.Set();
+        Assert.Empty(answer);
+    }
 }

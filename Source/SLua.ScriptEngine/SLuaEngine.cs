@@ -411,11 +411,30 @@ namespace SLua.ScriptEngine
         /// <summary>Called when the database the engine made is about to be closed; a test looks at what the engine answers from then.</summary>
         internal Action OwnedStoreClosing;
 
+        /// <summary>The caches of this process, by folder, runtime stamp and bound.</summary>
+        private static readonly Dictionary<(string, string, long), CompileCache> s_caches = new Dictionary<(string, string, long), CompileCache>();
+
+        /// <summary>
+        /// The cache of the engine's folder. A cache counts the entries it wrote and those it found at its first write,
+        /// so the regions of one process share one: with one each, the folder could grow to the bound once per region.
+        /// </summary>
+        internal static CompileCache CacheFor(SLuaSettings settings, string stamp, IEngineLog log)
+        {
+            string directory = System.IO.Path.GetFullPath(CompileCache.DirectoryFor(settings));
+            long maxBytes = settings.CompileCacheMaxMegabytes * 1024L * 1024L;
+            lock (s_caches)
+            {
+                if (!s_caches.TryGetValue((directory, stamp, maxBytes), out CompileCache cache))
+                    s_caches[(directory, stamp, maxBytes)] = cache = new CompileCache(directory, stamp, log, maxBytes);
+                return cache;
+            }
+        }
+
         /// <summary>The loader the engine runs with: the compile cache in the engine's folder (unless switched off), the region's asset service for text, scripts held as compiled bytes.</summary>
         private static IScriptLoader DefaultLoader(SLuaSettings settings, IEngineLog log, Scene scene)
         {
             CompileCache cache = settings.CompileCache
-                ? new CompileCache(CompileCache.DirectoryFor(settings), CompileCache.MakeStamp(Host.Version(), BoundFunctionHash), log, settings.CompileCacheMaxMegabytes * 1024L * 1024L)
+                ? CacheFor(settings, CompileCache.MakeStamp(Host.Version(), BoundFunctionHash), log)
                 : null;
             var compiler = new ScriptCompiler(null, null, log, cache);
             return new ScriptLoader(compiler, new SceneTextSource(scene.AssetService), log, ownsCompiler: true);
@@ -2171,9 +2190,10 @@ namespace SLua.ScriptEngine
         public ArrayList GetScriptErrors(UUID itemID)
         {
             var list = new ArrayList();
-            if (m_loader == null || !IsTracking(itemID))
+            IScriptLoader loader = m_loader; // RemoveRegion can set it to null on another thread
+            if (loader == null || !IsTracking(itemID))
                 return list;
-            List<string> errors = m_loader.WaitForCompileErrors(itemID, ErrorWaitTimeout);
+            List<string> errors = loader.WaitForCompileErrors(itemID, ErrorWaitTimeout);
             if (errors != null)
                 list.AddRange(errors);
             return list;
@@ -2192,7 +2212,8 @@ namespace SLua.ScriptEngine
                 return true;
             }
             running = false;
-            return m_loader != null && IsTracking(itemID) && m_loader.IsReady(itemID);
+            IScriptLoader loader = m_loader;
+            return loader != null && IsTracking(itemID) && loader.IsReady(itemID);
         }
 
         /// <summary>True when the script is running: its Running flag is on, it is not suspended and no fault has stopped it.</summary>

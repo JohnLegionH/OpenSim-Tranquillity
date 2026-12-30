@@ -6,7 +6,6 @@
  */
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -103,7 +102,8 @@ namespace SLua.ScriptEngine
         private readonly IScriptTextSource m_assets;
         private readonly IEngineLog m_log;
 
-        private readonly BlockingCollection<Action> m_work = new BlockingCollection<Action>();
+        // Work for the loader thread, taken from the front. Under m_work's own lock.
+        private readonly LinkedList<(long Serial, Action Work)> m_work = new LinkedList<(long Serial, Action Work)>();
         private readonly Thread m_thread;
 
         private readonly object m_lock = new object();
@@ -152,7 +152,7 @@ namespace SLua.ScriptEngine
                 m_inFlight[request.ItemID] = n + 1;
             }
             t_posted = (request.ItemID, serial);
-            Enqueue(() => Begin(request, serial));
+            Enqueue(serial, () => Begin(request, serial));
             return serial;
         }
 
@@ -195,6 +195,7 @@ namespace SLua.ScriptEngine
                 if (t_posted.Item == itemID && t_posted.Serial <= wanted)
                     wanted = t_posted.Serial;
                 t_posted = default;
+                Promote(wanted);
                 while (true)
                 {
                     if (!m_latest.ContainsKey(itemID))
@@ -232,25 +233,62 @@ namespace SLua.ScriptEngine
         {
             if (m_stopped) return;
             m_stopped = true;
-            try { m_work.CompleteAdding(); }
-            catch (ObjectDisposedException) { }
+            lock (m_work) Monitor.PulseAll(m_work);
             lock (m_lock) Monitor.PulseAll(m_lock);
             m_thread.Join(TimeSpan.FromSeconds(30));
             if (m_ownsCompiler)
                 m_compiler.Dispose();
         }
 
-        private void Enqueue(Action work)
+        private void Enqueue(long serial, Action work)
         {
-            try { m_work.Add(work); }
-            catch (InvalidOperationException) { /* stopping: the work is dropped */ }
+            lock (m_work)
+            {
+                if (m_stopped) return; // stopping: the work is dropped
+                m_work.AddLast((serial, work));
+                Monitor.Pulse(m_work);
+            }
+        }
+
+        /// <summary>
+        /// Moves a queued load to the front. The editor gives up after a fixed wait, so the save it waits for goes ahead
+        /// of the loads queued before it, a whole region's scripts after a start among them.
+        /// </summary>
+        private void Promote(long serial)
+        {
+            lock (m_work)
+            {
+                for (var node = m_work.First; node != null; node = node.Next)
+                {
+                    if (node.Value.Serial != serial) continue;
+                    m_work.Remove(node);
+                    m_work.AddFirst(node);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>The next step to run, waiting for one; null once stopped and nothing is left.</summary>
+        private Action Next()
+        {
+            lock (m_work)
+            {
+                while (m_work.Count == 0)
+                {
+                    if (m_stopped) return null;
+                    Monitor.Wait(m_work);
+                }
+                Action work = m_work.First.Value.Work;
+                m_work.RemoveFirst();
+                return work;
+            }
         }
 
         private void Run()
         {
             try
             {
-                foreach (Action work in m_work.GetConsumingEnumerable())
+                while (Next() is Action work)
                 {
                     try { work(); }
                     catch (Exception e) { m_log?.Error("a load step failed: " + e); }
@@ -282,7 +320,7 @@ namespace SLua.ScriptEngine
                     Finish(request, serial, new List<string> { "script item not found" });
                     return;
                 }
-                m_assets.Fetch(request.AssetID, text => Enqueue(() => Compile(request, serial, text)));
+                m_assets.Fetch(request.AssetID, text => Enqueue(serial, () => Compile(request, serial, text)));
             }
             catch (Exception e)
             {
