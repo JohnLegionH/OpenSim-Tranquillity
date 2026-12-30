@@ -79,7 +79,7 @@ public class ScriptLoaderTests
         UUID item = UUID.Random();
         Assert.Empty(rig.Load(item, GoodLsl));
         Assert.True(rig.Loader.IsCompiled(item));
-        Assert.Contains(rig.Log.Lines, l => l.Contains(item.ToString()) && l.Contains("compiled as Lsl"));
+        Assert.DoesNotContain(rig.Log.Lines, l => l.Contains(item.ToString())); // no line per compiled script
     }
 
     [RequiresNativeFact]
@@ -264,5 +264,80 @@ public class ScriptLoaderTests
         Assert.Contains("not a script error", error);
         Assert.False(rig.Loader.IsCompiled(bad));
         Assert.Empty(rig.Load(good, GoodSlua));
+    }
+
+    private static bool IsSummary(string line) => line.StartsWith("INFO Scripts loaded: ");
+
+    private static void Until(Func<bool> done)
+    {
+        Assert.True(SpinWait.SpinUntil(done, Wait), "not reached in time");
+    }
+
+    [Fact]
+    public void TwoHundredLoadsGiveOneSummaryLineAndALaterSingleSaveGivesNone()
+    {
+        using var dir = new TempFolder();
+        using var gate = new ManualResetEventSlim();
+        var log = new RecordingLog();
+        using var compiler = new ScriptCompiler(null, (text, lsl) =>
+        {
+            gate.Wait(Wait);
+            return text.Contains("explode") ? throw new InvalidOperationException("boom") : new byte[] { 1 };
+        }, log, new CompileCache(dir.Path, "runtime=test api=5 fns=none"));
+        using var loader = new ScriptLoader(compiler, new FakeAssets(), log) { BatchQuiet = TimeSpan.FromMilliseconds(100) };
+        var items = Enumerable.Range(0, 200).Select(_ => UUID.Random()).ToList();
+
+        // 10 that fail, 100 with one text (compiled once, then from the cache) and 90 of their own.
+        for (int i = 0; i < items.Count; i++)
+        {
+            string source = i < 10 ? $"--!slua\n-- explode {i}\n" : i < 110 ? "--!slua\n-- same\n" : $"--!slua\n-- own {i}\n";
+            loader.Post(new LoadRequest { ItemID = items[i], AssetID = UUID.Random(), Source = source });
+        }
+        gate.Set();
+
+        Until(() => log.Lines.Any(IsSummary));
+        Assert.Equal("INFO Scripts loaded: 190 compiled (99 of them from the compile cache), 10 failed", Assert.Single(log.Lines, IsSummary));
+        Assert.DoesNotContain(log.Lines, l => l.StartsWith("INFO ") && items.Any(item => l.Contains(item.ToString())));
+
+        UUID later = UUID.Random();
+        loader.Post(new LoadRequest { ItemID = later, AssetID = UUID.Random(), Source = "--!slua\n-- later\n" });
+        Assert.Empty(loader.WaitForCompileErrors(later, Wait));
+        Thread.Sleep(500); // several quiet periods: proves that no second line comes
+
+        Assert.Single(log.Lines, IsSummary);
+    }
+
+    [Fact]
+    public void ASaveAnEditorWaitsForIsNotHeldBehindTheLoadsQueuedBeforeIt()
+    {
+        using var first = new ManualResetEventSlim();
+        using var rest = new ManualResetEventSlim();
+        var log = new RecordingLog();
+        using var compiler = new ScriptCompiler(null, (text, lsl) =>
+        {
+            if (text.Contains("first")) first.Wait(Wait);
+            else if (text.Contains("queued")) rest.Wait(Wait);
+            return new byte[] { 1 };
+        }, log);
+        using var loader = new ScriptLoader(compiler, new FakeAssets(), log);
+        void Queue(string source) => loader.Post(new LoadRequest { ItemID = UUID.Random(), AssetID = UUID.Random(), Source = source });
+        Queue("--!slua\n-- first\n");
+        for (int i = 0; i < 20; i++)
+            Queue($"--!slua\n-- queued {i}\n");
+
+        List<string> answer = null;
+        var editor = new Thread(() =>
+        {
+            UUID saved = UUID.Random();
+            loader.Post(new LoadRequest { ItemID = saved, AssetID = UUID.Random(), Source = "--!slua\n-- saved\n" });
+            answer = loader.WaitForCompileErrors(saved, TimeSpan.FromSeconds(5));
+        });
+        editor.Start();
+        Until(() => editor.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin));
+        first.Set(); // the compile under way ends; every queued one would now be held
+
+        Assert.True(editor.Join(Wait));
+        rest.Set();
+        Assert.Empty(answer);
     }
 }

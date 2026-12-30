@@ -28,7 +28,6 @@ namespace SLua.ScriptEngine
         private const string FileExtension = ".luc";
 
         private readonly string m_directory;
-        private readonly string m_stamp;
         private readonly byte[] m_stampBytes;
         private readonly IEngineLog m_log;
         private int m_warned;
@@ -51,7 +50,6 @@ namespace SLua.ScriptEngine
         {
             m_maxBytes = maxBytes;
             m_directory = directory;
-            m_stamp = stamp;
             m_stampBytes = Encoding.UTF8.GetBytes(stamp);
             m_log = log;
         }

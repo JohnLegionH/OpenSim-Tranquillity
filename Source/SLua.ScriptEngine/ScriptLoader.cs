@@ -6,7 +6,6 @@
  */
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -85,16 +84,22 @@ namespace SLua.ScriptEngine
         private readonly IScriptTextSource m_assets;
         private readonly IEngineLog m_log;
 
-        private readonly BlockingCollection<Action> m_work = new BlockingCollection<Action>();
+        // Work for the loader thread, taken from the front. Under m_work's own lock.
+        private readonly LinkedList<(long Serial, Action Work)> m_work = new LinkedList<(long Serial, Action Work)>();
         private readonly Thread m_thread;
 
         private readonly object m_lock = new object();
         private readonly Dictionary<UUID, long> m_latest = new Dictionary<UUID, long>();
-        private readonly Dictionary<UUID, int> m_inFlight = new Dictionary<UUID, int>();
         private readonly Dictionary<UUID, List<(long Serial, List<string> Errors)>> m_outcomes = new Dictionary<UUID, List<(long Serial, List<string> Errors)>>();
         private readonly HashSet<UUID> m_compiled = new HashSet<UUID>();
         private readonly Dictionary<UUID, long> m_unclaimed = new Dictionary<UUID, long>();
         private long m_serial;
+
+        // The loads of the current batch: those posted and not finished, and how the finished ones ended.
+        private int m_pending;
+        private int m_batchCompiled;
+        private int m_batchFromCache;
+        private int m_batchFailed;
         private volatile bool m_stopped;
 
         // The serial this thread posted last, so the editor that saved is answered for that save.
@@ -104,6 +109,9 @@ namespace SLua.ScriptEngine
 
         /// <summary>How long a compile failure is held for an editor to collect before it goes to the log.</summary>
         public TimeSpan UnclaimedGrace { get; set; } = TimeSpan.FromSeconds(2);
+
+        /// <summary>How long no load must be left before the batch counts as finished and its summary is logged.</summary>
+        public TimeSpan BatchQuiet { get; set; } = TimeSpan.FromSeconds(2);
 
         public ScriptLoader(ScriptCompiler compiler, IScriptTextSource assets, IEngineLog log, bool ownsCompiler = false)
         {
@@ -123,11 +131,10 @@ namespace SLua.ScriptEngine
                 serial = ++m_serial;
                 m_latest[request.ItemID] = serial;
                 m_compiled.Remove(request.ItemID);
-                m_inFlight.TryGetValue(request.ItemID, out int n);
-                m_inFlight[request.ItemID] = n + 1;
+                m_pending++;
             }
             t_posted = (request.ItemID, serial);
-            Enqueue(() => Begin(request, serial));
+            Enqueue(serial, () => Begin(request, serial));
             return serial;
         }
 
@@ -136,7 +143,6 @@ namespace SLua.ScriptEngine
             lock (m_lock)
             {
                 m_latest.Remove(itemID);
-                m_inFlight.Remove(itemID);
                 m_outcomes.Remove(itemID);
                 m_unclaimed.Remove(itemID);
                 m_compiled.Remove(itemID);
@@ -159,6 +165,7 @@ namespace SLua.ScriptEngine
                 if (t_posted.Item == itemID && t_posted.Serial <= wanted)
                     wanted = t_posted.Serial;
                 t_posted = default;
+                Promote(wanted);
                 while (true)
                 {
                     if (!m_latest.ContainsKey(itemID))
@@ -196,23 +203,60 @@ namespace SLua.ScriptEngine
         {
             if (m_stopped) return;
             m_stopped = true;
-            try { m_work.CompleteAdding(); }
-            catch (ObjectDisposedException) { }
+            lock (m_work) Monitor.PulseAll(m_work);
             lock (m_lock) Monitor.PulseAll(m_lock);
             m_thread.Join(TimeSpan.FromSeconds(30));
             if (m_ownsCompiler)
                 m_compiler.Dispose();
         }
 
-        private void Enqueue(Action work)
+        private void Enqueue(long serial, Action work)
         {
-            try { m_work.Add(work); }
-            catch (InvalidOperationException) { /* stopping: the work is dropped */ }
+            lock (m_work)
+            {
+                if (m_stopped) return; // stopping: the work is dropped
+                m_work.AddLast((serial, work));
+                Monitor.Pulse(m_work);
+            }
+        }
+
+        /// <summary>
+        /// Moves a queued load to the front. The editor gives up after a fixed wait, so the save it waits for goes ahead
+        /// of the loads queued before it, a whole region's scripts after a start among them.
+        /// </summary>
+        private void Promote(long serial)
+        {
+            lock (m_work)
+            {
+                for (var node = m_work.First; node != null; node = node.Next)
+                {
+                    if (node.Value.Serial != serial) continue;
+                    m_work.Remove(node);
+                    m_work.AddFirst(node);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>The next step to run, waiting for one; null once stopped and nothing is left.</summary>
+        private Action Next()
+        {
+            lock (m_work)
+            {
+                while (m_work.Count == 0)
+                {
+                    if (m_stopped) return null;
+                    Monitor.Wait(m_work);
+                }
+                Action work = m_work.First.Value.Work;
+                m_work.RemoveFirst();
+                return work;
+            }
         }
 
         private void Run()
         {
-            foreach (Action work in m_work.GetConsumingEnumerable())
+            while (Next() is Action work)
             {
                 try { work(); }
                 catch (Exception e) { m_log?.Error("a load step failed: " + e); }
@@ -234,7 +278,7 @@ namespace SLua.ScriptEngine
                     Finish(request, serial, new List<string> { "script item not found" });
                     return;
                 }
-                m_assets.Fetch(request.AssetID, text => Enqueue(() => Compile(request, serial, text)));
+                m_assets.Fetch(request.AssetID, text => Enqueue(serial, () => Compile(request, serial, text)));
             }
             catch (Exception e)
             {
@@ -264,8 +308,7 @@ namespace SLua.ScriptEngine
                     if (m_latest.TryGetValue(request.ItemID, out long latest) && latest == serial)
                         m_compiled.Add(request.ItemID);
                 }
-                m_log?.Info($"Script {request.ItemID} compiled as {result.Language}{(result.FromCache ? " (from the compile cache)" : "")}; it does not run yet");
-                Finish(request, serial, new List<string>());
+                Finish(request, serial, new List<string>(), result.FromCache);
             }
             catch (Exception e)
             {
@@ -280,15 +323,11 @@ namespace SLua.ScriptEngine
         }
 
         /// <summary>Records the load's outcome for an editor waiting on it and wakes the waiters.</summary>
-        private void Finish(LoadRequest request, long serial, List<string> errors)
+        private void Finish(LoadRequest request, long serial, List<string> errors, bool fromCache = false)
         {
             lock (m_lock)
             {
-                if (m_inFlight.TryGetValue(request.ItemID, out int n))
-                {
-                    if (n <= 1) m_inFlight.Remove(request.ItemID);
-                    else m_inFlight[request.ItemID] = n - 1;
-                }
+                Count(errors.Count > 0, fromCache);
                 if (m_latest.ContainsKey(request.ItemID))
                 {
                     if (!m_outcomes.TryGetValue(request.ItemID, out var list))
@@ -307,6 +346,41 @@ namespace SLua.ScriptEngine
             }
             if (errors != null)
                 AnnounceIfUnclaimed(request, serial, errors);
+        }
+
+        /// <summary>Counts a finished load and, when it was the last one left, arranges the batch's summary. Under the lock.</summary>
+        private void Count(bool failed, bool fromCache)
+        {
+            if (failed)
+                m_batchFailed++;
+            else
+            {
+                m_batchCompiled++;
+                if (fromCache)
+                    m_batchFromCache++;
+            }
+            if (--m_pending > 0)
+                return;
+            long last = m_serial;
+            Task.Delay(BatchQuiet).ContinueWith(_ => Summarise(last), TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// One line for a batch of loads, such as a region's scripts at its start, once none is left and no other came.
+        /// A single load, a later save among them, gets none; its failure is reported as every failure is.
+        /// </summary>
+        private void Summarise(long last)
+        {
+            int compiled, fromCache, failed;
+            lock (m_lock)
+            {
+                if (m_stopped || m_pending > 0 || m_serial != last)
+                    return; // more loads came: the batch goes on
+                (compiled, fromCache, failed) = (m_batchCompiled, m_batchFromCache, m_batchFailed);
+                m_batchCompiled = m_batchFromCache = m_batchFailed = 0;
+            }
+            if (compiled + failed > 1)
+                m_log?.Info($"Scripts loaded: {compiled} compiled ({fromCache} of them from the compile cache), {failed} failed");
         }
 
         /// <summary>After the grace, tells the listener of a failure that no editor collected and that is still the latest of its item.</summary>

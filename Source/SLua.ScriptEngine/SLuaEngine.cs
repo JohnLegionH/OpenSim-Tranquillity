@@ -239,9 +239,10 @@ namespace SLua.ScriptEngine
         public ArrayList GetScriptErrors(UUID itemID)
         {
             var list = new ArrayList();
-            if (m_loader == null || !IsTracking(itemID))
+            IScriptLoader loader = m_loader; // RemoveRegion can set it to null on another thread
+            if (loader == null || !IsTracking(itemID))
                 return list;
-            List<string> errors = m_loader.WaitForCompileErrors(itemID, ErrorWaitTimeout);
+            List<string> errors = loader.WaitForCompileErrors(itemID, ErrorWaitTimeout);
             if (errors != null)
                 list.AddRange(errors);
             return list;
@@ -251,7 +252,8 @@ namespace SLua.ScriptEngine
         public bool HasScript(UUID itemID, out bool running)
         {
             running = false;
-            return m_loader != null && IsTracking(itemID) && m_loader.IsCompiled(itemID);
+            IScriptLoader loader = m_loader;
+            return loader != null && IsTracking(itemID) && loader.IsCompiled(itemID);
         }
 
         // The answers of an engine that runs no script yet.

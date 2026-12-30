@@ -70,9 +70,9 @@ namespace SLua.ScriptEngine
             thread?.Join(TimeSpan.FromSeconds(10));
         }
 
-        /// <summary>Compile source text as the language its first line (or, without one, its content) selects. Never throws for bad input.</summary>
         /// <summary>
-        /// As above, but a compile target the viewer's editor saved the script with decides the language: SLua for
+        /// Compile source text as the language its first line (or, without one, its content) selects. Never throws for bad input.
+        /// A compile target the viewer's editor saved the script with decides the language: SLua for
         /// <see cref="ScriptCompileTarget.Luau"/>, LSL for <see cref="ScriptCompileTarget.LslOnLuau"/>, whatever the first
         /// line says. For SLua a first line that names an engine ("//Name:") is blanked, as this engine's own header is.
         /// </summary>
