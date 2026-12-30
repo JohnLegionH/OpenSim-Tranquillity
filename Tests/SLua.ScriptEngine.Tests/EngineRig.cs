@@ -77,6 +77,8 @@ internal sealed class EngineRig : IDisposable
                 }
                 else
                     options.VmFactory = MakeVm;
+                // At the engine's default (Lowest) a busy test machine can leave a worker unscheduled past a test's wait.
+                options.ThreadPriority = System.Threading.ThreadPriority.Normal;
                 tweak?.Invoke(options);
                 return Scheduler = new SLuaScheduler(options);
             },
@@ -124,8 +126,7 @@ internal sealed class EngineRig : IDisposable
         vm.Register("ossl", "DetectedFace", (tag, a) => new[] { Value.Int(SchedulerScript.Current.DetectedAt((int)a[0].I)?.TouchFace ?? -99) });
         vm.Register("ossl", "Burn", (tag, a) =>
         {
-            long end = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(a[0].N / 1000.0 * System.Diagnostics.Stopwatch.Frequency);
-            while (System.Diagnostics.Stopwatch.GetTimestamp() < end) { }
+            SchedulerHarness.BurnCpu(a[0].N / 1000.0); // processor time, so a busy machine cannot make it use less
             return null;
         });
     }

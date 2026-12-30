@@ -25,7 +25,9 @@ public class SchedulerFairnessTests
     [RequiresNativeFact]
     public void ABusyScriptCannotStarveTheOthersOnItsWorker()
     {
-        using var h = new SchedulerHarness(quantaMs: 2.0);
+        // A wide window and no pass budget to speak of: a test thread the system puts aside cannot cut a yielder's turn in
+        // two, or end a pass before every script has had one.
+        using var h = new SchedulerHarness(quantaMs: 100.0, passBudgetMs: 60_000);
         SchedulerScript spin = h.AddAndStart(Spinner);
         SchedulerScript a = h.AddAndStart(Yielder);
         SchedulerScript b = h.AddAndStart(Yielder);
@@ -58,6 +60,47 @@ public class SchedulerFairnessTests
 
         h.Advance(1.0); // 5 x the 20 ms overrun is about 0.1 s
         Assert.True(burner.Steps > steps, "the punished script did not run again after its sleep");
+    }
+
+    [RequiresNativeFact]
+    public void AScriptPutAsideByTheSystemInItsFirstWindowsIsNotPunished()
+    {
+        using var h = new SchedulerHarness(quantaMs: 2.0);
+        SchedulerScript s = h.AddAndStart("while true do ossl.Park(30) ossl.Count() coroutine.yield() end");
+        h.Passes(6);
+
+        Assert.Equal(0, s.Punishments);
+        Assert.NotEqual(ScriptRunState.Sleeping, s.State);
+        Assert.True(s.WaivedOverruns > 0, "no window was reported as overrun");
+    }
+
+    [RequiresNativeFact]
+    public void OnePutAsideWindowAmongBusyOnesIsNotPunished()
+    {
+        using var h = new SchedulerHarness(quantaMs: 10.0);
+        SchedulerScript s = h.AddAndStart(
+            "local i = 0 while true do i = i + 1 if i == 41 then ossl.Park(45) else ossl.Burn(8) end ossl.Count() coroutine.yield() end");
+        // Until it has had its turns, not for a fixed number of passes: a burn the system interrupts can take two. A script
+        // that was punished sleeps for good here, since nothing moves the clock.
+        for (int i = 0; i < 500 && h.CountOf(s) < 45; i++) h.Passes(1);
+
+        Assert.True(h.CountOf(s) >= 45, "the script was put to sleep: " + h.CountOf(s) + " turns");
+        Assert.Equal(0, s.Punishments);
+    }
+
+    [RequiresNativeFact]
+    public void AnOverrunIsChargedForTheProcessorTimeItUsedNotTheTimeItWasPutAside()
+    {
+        using var h = new SchedulerHarness(quantaMs: 2.0);
+        SchedulerScript s = h.AddAndStart("while true do ossl.Stall(12, 300) for _ = 1, 2 do end coroutine.yield() end");
+        h.Passes(2);
+        Assert.Equal(1, s.Punishments);
+        Assert.Equal(ScriptRunState.Sleeping, s.State);
+
+        // Five times the 10 ms it ran over, not five times the 310 ms the window lasted.
+        long steps = s.Steps;
+        h.Advance(0.5);
+        Assert.True(s.Steps > steps, "the script is still asleep half a second later");
     }
 
     [RequiresNativeFact]

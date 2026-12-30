@@ -18,6 +18,9 @@ namespace SLua.ScriptEngine.Tests;
 /// <summary>A failed write of a script's state is tried again a bounded number of times, then reported once; set-aside rows are pruned by age.</summary>
 public class StateStoreWriteFailureTests
 {
+    /// <summary>A generous cap: on a machine busy with other work one commit to disk has taken over ten seconds.</summary>
+    private const int FlushCapMs = 60_000;
+
     private sealed class Clock
     {
         public DateTimeOffset Now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -40,7 +43,7 @@ public class StateStoreWriteFailureTests
 
         store.Save(item, asset, new byte[] { 7 });
 
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         Assert.Equal(new byte[] { 7 }, store.Load(item, asset));
         Assert.Equal(new[] { 100, 200 }, waits);
         Assert.Empty(log.Warnings);
@@ -60,7 +63,7 @@ public class StateStoreWriteFailureTests
 
         store.Save(item, asset, new byte[] { 1 });
 
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         Assert.Equal(3, attempts);          // the first try and two retries
         Assert.Equal(new[] { 10, 20 }, waits);
         Assert.Single(log.Warnings);
@@ -78,16 +81,16 @@ public class StateStoreWriteFailureTests
         store.FailWriteFor = (_, _) => failing;
         for (int i = 0; i < 5; i++)
             store.Save(UUID.Random(), UUID.Random(), new byte[] { 1 });
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         Assert.Single(log.Warnings);
 
         failing = false;
         UUID ok = UUID.Random();
         store.Save(ok, UUID.Zero, new byte[] { 2 });
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         failing = true;
         store.Save(UUID.Random(), UUID.Random(), new byte[] { 3 });
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
 
         Assert.Equal(2, log.Warnings.Count()); // a second run of failures, after a write that worked
     }
@@ -101,16 +104,16 @@ public class StateStoreWriteFailureTests
         UUID old = UUID.Random(), young = UUID.Random(), asset = UUID.Random();
         store.Save(old, asset, new byte[] { 1 });
         store.Reject(old, "old");
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         clock.Now = clock.Now.AddDays(20);
         store.Save(young, asset, new byte[] { 2 });
         store.Reject(young, "young");
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         Assert.NotNull(store.RejectedReason(old));
 
         clock.Now = clock.Now.AddDays(15);   // old is 35 days, young 15
         store.Save(UUID.Random(), asset, new byte[] { 3 });
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
 
         Assert.Null(store.RejectedReason(old));
         Assert.Equal("young", store.RejectedReason(young));
@@ -125,15 +128,15 @@ public class StateStoreWriteFailureTests
         UUID item = UUID.Random(), asset = UUID.Random();
         store.Save(item, asset, new byte[] { 1 });
         store.Reject(item, "bad");
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         long id = store.PendingRejected(item)!.Value.Id;
         store.MarkRetried(id);
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         Assert.Equal(1, store.CountRows("script_state_retried"));
 
         clock.Now = clock.Now.AddDays(2);
         store.PruneNow();
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
 
         Assert.Equal(0, store.CountRows("script_state_rejected"));
         Assert.Equal(0, store.CountRows("script_state_retried"));
@@ -148,11 +151,11 @@ public class StateStoreWriteFailureTests
         UUID item = UUID.Random(), asset = UUID.Random();
         store.Save(item, asset, new byte[] { 1 });
         store.Reject(item, "bad");
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
 
         clock.Now = clock.Now.AddDays(4000);
         store.PruneNow();
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
 
         Assert.Equal("bad", store.RejectedReason(item));
     }

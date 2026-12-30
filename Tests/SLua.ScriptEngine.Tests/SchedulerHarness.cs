@@ -46,6 +46,21 @@ internal sealed class SchedulerHarness : IDisposable
 
     private readonly List<string> m_marks = new();
 
+    /// <summary>Lets every script held in ossl.Hold go on.</summary>
+    public readonly ManualResetEventSlim Release = new(false);
+
+    public static void BurnCpu(double seconds)
+    {
+        double end = ThreadCpuClock.Seconds() + seconds;
+        if (double.IsNaN(end))
+        {
+            long until = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(seconds * System.Diagnostics.Stopwatch.Frequency);
+            while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
+            return;
+        }
+        while (ThreadCpuClock.Seconds() < end) { }
+    }
+
     public SchedulerHarness(int workers = 1, double quantaMs = 2.0, bool threads = false, int maxQueue = 64,
         double passBudgetMs = 20.0, double minTimer = 0.1, int memoryLimit = 0, ISchedulerClock clock = null,
         Action<SchedulerOptions> configure = null)
@@ -61,6 +76,8 @@ internal sealed class SchedulerHarness : IDisposable
             MaxEventQueue = maxQueue,
             MemoryLimitBytes = memoryLimit,
             RunThreads = threads,
+            // At the engine's default (Lowest) a busy test machine can leave a worker unscheduled for seconds.
+            ThreadPriority = ThreadPriority.Normal,
             Clock = clock ?? Clock,
             Log = Log,
             VmFactory = MakeVm,
@@ -90,13 +107,15 @@ internal sealed class SchedulerHarness : IDisposable
         // A delayed call that returns values (a lookup with a delay): the delay is asked for and the script is not stopped by it.
         vm.Register("ossl", "SleepRet", (tag, a) => { SchedulerScript.Current.AddSleep(Num(a[0])); return new[] { Value.Bool(true), Value.Int(7) }; });
         vm.Register("ll", "SetTimerEvent", (tag, a) => { SchedulerScript.Current.SetTimer(Num(a[0])); return null; });
-        // Holds the thread for the given milliseconds inside a host call: an overrun the runtime cannot interrupt.
-        vm.Register("ossl", "Burn", (tag, a) =>
-        {
-            long end = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(a[0].N / 1000.0 * System.Diagnostics.Stopwatch.Frequency);
-            while (System.Diagnostics.Stopwatch.GetTimestamp() < end) { }
-            return null;
-        });
+        // Uses the given milliseconds of processor time inside a host call: an overrun the runtime cannot interrupt. It counts
+        // the thread's CPU time, so on a busy machine it takes longer and still uses what it names.
+        vm.Register("ossl", "Burn", (tag, a) => { BurnCpu(a[0].N / 1000.0); return null; });
+        // Leaves the processor for the given milliseconds, as a thread the system has put aside does.
+        vm.Register("ossl", "Park", (tag, a) => { Thread.Sleep((int)Num(a[0])); return null; });
+        // Both in one call: processor time used, then time put aside, with no point between them where the runtime could stop it.
+        vm.Register("ossl", "Stall", (tag, a) => { BurnCpu(a[0].N / 1000.0); Thread.Sleep((int)Num(a[1])); return null; });
+        // Holds the thread until the test lets it go (30 s at the most, so a failed test cannot hang the run).
+        vm.Register("ossl", "Hold", (tag, a) => { Release.Wait(30000); return null; });
         vm.RegisterPausing("ossl", "Pause",
             (tag, _) => { SchedulerScript.Current.BeginWait(); return null; },
             (tag, _) => SchedulerScript.Current.TakeResult());

@@ -93,13 +93,20 @@ public class SchedulerWorkerRobustnessTests
     public void AWorkerThatMissesItsStopSaysItsFinalSaveMayNotBeWritten()
     {
         var h = new SchedulerHarness(threads: true, clock: new MonotonicClock(), configure: o => o.StopWaitMs = 100);
-        SchedulerScript s = h.Add("ossl.Mark('in', 'x') ossl.Burn(1500)");
+        SchedulerScript s = h.Add("ossl.Mark('in', 'x') ossl.Hold()");
         h.Scheduler.Start(s);
         Assert.True(SchedulerHarness.WaitFor(() => h.Marks.Any(m => m.Contains(":in:")))); // from here the script is inside its host call and the worker cannot be reached
 
-        h.Dispose();
+        try
+        {
+            h.Dispose();
 
-        Assert.Contains(h.Log.Errors, e => e.Contains("did not stop") && e.Contains("may not be saved"));
-        Assert.Equal(1, h.Scheduler.StragglerWorkers);
+            Assert.Contains(h.Log.Errors, e => e.Contains("did not stop") && e.Contains("may not be saved"));
+            Assert.Equal(1, h.Scheduler.StragglerWorkers);
+        }
+        finally
+        {
+            h.Release.Set(); // the worker leaves its host call and ends
+        }
     }
 }

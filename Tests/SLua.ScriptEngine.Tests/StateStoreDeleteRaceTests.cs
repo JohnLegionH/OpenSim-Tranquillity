@@ -17,6 +17,9 @@ namespace SLua.ScriptEngine.Tests;
 /// </summary>
 public class StateStoreDeleteRaceTests
 {
+    /// <summary>A generous cap: on a machine busy with other work one commit to disk has taken over ten seconds.</summary>
+    private const int FlushCapMs = 60_000;
+
     private static SqliteStateStore NewStore(TempFolder dir) => new SqliteStateStore(System.IO.Path.Combine(dir.Path, "state.db"), "SLua");
 
     [Fact]
@@ -26,13 +29,13 @@ public class StateStoreDeleteRaceTests
         UUID item = UUID.Random(), asset = UUID.Random();
         using SqliteStateStore store = NewStore(dir);
         store.Save(item, asset, new byte[] { 1 });
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
 
         store.Delete(item);
         store.Save(item, asset, new byte[] { 2 }); // the worker's save of the removed script, queued behind the delete
 
         Assert.False(store.HasSavedState(item, asset));
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         Assert.False(store.HasSavedState(item, asset));
         Assert.Null(store.Load(item, asset));
     }
@@ -49,7 +52,7 @@ public class StateStoreDeleteRaceTests
         store.Loading(item);
         store.Save(item, asset, new byte[] { 3 });
 
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         Assert.Equal(new byte[] { 3 }, store.Load(item, asset));
     }
 
@@ -66,7 +69,7 @@ public class StateStoreDeleteRaceTests
 
         store.Save(first, asset, new byte[] { 1 }); // the oldest mark has been let go, so this save is taken
 
-        Assert.True(store.Flush());
+        Assert.True(store.Flush(FlushCapMs));
         Assert.Equal(new byte[] { 1 }, store.Load(first, asset));
     }
 }

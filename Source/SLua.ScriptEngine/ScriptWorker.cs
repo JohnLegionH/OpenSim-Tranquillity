@@ -30,6 +30,12 @@ namespace SLua.ScriptEngine
         private static readonly int StateCount = Enum.GetValues(typeof(ScriptRunState)).Length;
         private const double SleepTolerance = 0.0005;
 
+        // The runtime's punishment rule (Script::tryYield in the SLua runtime): a window that ran over three times its
+        // quanta is punished with five times what it ran over, and a quanta under a millisecond counts as one.
+        private const double PunishedFromQuanta = 3.0;
+        private const double PunishmentPerOverrun = 5.0;
+        private const double SmallestPunishedQuanta = 0.001;
+
         // A plain step the runtime refuses is tried again at once this many times; after that the script waits,
         // starting at the first back-off and doubling up to the longest.
         private const int RefusedFreeRetries = 2;
@@ -836,12 +842,15 @@ namespace SLua.ScriptEngine
             StepResult r;
             long start = Stopwatch.GetTimestamp();
             long runTicks = 0;
+            double ranSeconds = double.NaN;          // CPU time of this window; unknown for a step a test made up
+            bool madeUp = false;
             SchedulerScript.Current = s;
             s.HostLog = m_failures;
             s.Dispatching = dispatching;
             s.WaitRequested = false;
             s.AskedSeconds = 0;
             s.ClearHostCall();
+            double cpuStart = ThreadCpuClock.Seconds();
             try
             {
                 if (dispatching)
@@ -853,6 +862,7 @@ namespace SLua.ScriptEngine
                 else if (m_options.StepOverride?.Invoke(s) is StepResult forced)
                 {
                     r = forced;
+                    madeUp = true;
                 }
                 else
                 {
@@ -874,6 +884,8 @@ namespace SLua.ScriptEngine
             }
             finally
             {
+                if (!madeUp)
+                    ranSeconds = ThreadCpuClock.Seconds() - cpuStart;
                 SchedulerScript.Current = null;
                 s.Dispatching = false;
                 long ticks = runTicks = Stopwatch.GetTimestamp() - start;
@@ -951,9 +963,13 @@ namespace SLua.ScriptEngine
             if (r.SleepServed > 0)
             {
                 extra = r.SleepServed - s.AskedSeconds;
-                if (extra > SleepTolerance && !IsOwnOverrun(s))
+                double punishedQuanta = Math.Max(quanta, SmallestPunishedQuanta);
+                // False where the CPU time is not known (NaN): the windows' average then decides alone.
+                bool ranWithinItsWindow = ranSeconds <= PunishedFromQuanta * punishedQuanta;
+                if (extra > SleepTolerance && (ranWithinItsWindow || !IsOwnOverrun(s)))
                 {
-                    // The windows' CPU time says the system kept this worker off the processor: not the script's doing.
+                    // This window's CPU time, or the recent windows', says the system kept this worker off the processor:
+                    // not the script's doing.
                     string function = s.LastHostFunction ?? SchedulerScript.NoFunction;
                     s.CountWaivedOverrun(function);
                     m_waivedByFunction.AddOrUpdate(function, 1, (_, n) => n + 1);
@@ -961,6 +977,9 @@ namespace SLua.ScriptEngine
                 }
                 else if (extra > SleepTolerance)
                 {
+                    // The runtime charges wall time. The script pays for no more than the time it ran.
+                    if (!double.IsNaN(ranSeconds))
+                        extra = Math.Min(extra, PunishmentPerOverrun * (ranSeconds - punishedQuanta));
                     s.CountPunishment();
                     Interlocked.Increment(ref m_punishments);
                     punished = true;
@@ -1038,9 +1057,9 @@ namespace SLua.ScriptEngine
         }
 
         /// <summary>
-        /// Whether an overrun the runtime reported is the script's own. Run windows are measured in wall time, so a worker
-        /// the system kept off the processor overruns too; the script's CPU time over its recent windows tells the two
-        /// apart. With fewer windows than <see cref="SchedulerOptions.OverrunWindows"/> there is nothing to average and the
+        /// Whether the recent windows say an overrun is the script's own. Run windows are measured in wall time, so a worker
+        /// the system kept off the processor overruns too. <see cref="RunTurn"/> first asks whether the window in question used
+        /// enough CPU time to be punished at all; after that the CPU time over the recent windows also has its say. With fewer windows than <see cref="SchedulerOptions.OverrunWindows"/> there is nothing to average and the
         /// overrun is the script's, as it was before the runtime reported CPU time.
         /// </summary>
         private bool IsOwnOverrun(SchedulerScript s)
