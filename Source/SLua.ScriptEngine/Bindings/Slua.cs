@@ -45,7 +45,6 @@ public readonly record struct Value(ValueType Type, long I = 0, double N = 0, st
 
 public enum StepStatus { Ok = 0, Preempted = 1, StateChange = 2, Fault = 3, NotRun = 4, Refused = 5, Idle = 100 }
 public enum FaultKind { None = 0, Runtime = 1, OutOfMemory = 2, Timeout = 3, UnexpectedYield = 4, Unknown = 255 }
-public enum Watchdog { Default = 0, Resident = 1, Threaded = 2 }
 
 /// <summary>
 /// One step's result. <see cref="SleepServed"/> is the delay the script asked for in this step (API 4: the step that is
@@ -199,11 +198,11 @@ public sealed unsafe class Vm : IDisposable
     readonly List<HostFn> _fns = new();
     readonly List<string> _names = new();
 
-    public Vm(Watchdog watchdog = Watchdog.Default)
+    public Vm()
     {
         Host.Init();
         IntPtr h;
-        Host.Check("slua_vm_new", Native.slua_vm_new((int)watchdog, &h));
+        Host.Check("slua_vm_new", Native.slua_vm_new(0, &h));
         Handle = h;
         _self = GCHandle.Alloc(this);
     }
@@ -253,13 +252,6 @@ public sealed unsafe class Vm : IDisposable
             rc = Native.slua_image_new(Handle, ap, (nuint)asset.Length, &img);
         Host.Check("slua_image_new", rc);
         return new Image(this, img);
-    }
-
-    public (ulong Fires, ulong LateFires) WatchdogStats()
-    {
-        ulong f = 0, l = 0;
-        Host.Check("slua_watchdog_stats", Native.slua_watchdog_stats(Handle, &f, &l));
-        return (f, l);
     }
 
     internal HostFn Fn(int id) => _fns[id];

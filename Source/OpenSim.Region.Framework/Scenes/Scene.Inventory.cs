@@ -168,7 +168,7 @@ public partial class Scene
                     return engine;
                 loadedUnderAnyCase |= ScriptEngineHeader.SameName(engine.ScriptEngineName, tolerantName);
             }
-            if (item is not null && !loadedUnderAnyCase && ScriptEngineHeader.IsShippedEngineName(tolerantName))
+            if (item is not null && !loadedUnderAnyCase && ScriptEngineHeader.IsKnownEngineName(tolerantName))
                 ReportUnloadedEngineHeader(item, tolerantName);
         }
 
@@ -266,8 +266,9 @@ public partial class Scene
     public int UnloadedEngineHeaderReports { get; private set; }
 
     /// <summary>
-    /// A first line that names a script engine this server ships but this region has not loaded ("//YEngine:" on a region without
-    /// YEngine) is not run by that engine, and the script falls to the default engine. Say so once in the log and tell the owner.
+    /// A first line that names a script engine this server knows but this region has not loaded ("//YEngine:" on a region without
+    /// YEngine) does not choose an engine: saved state, a claim or the default places the script. Say so once in the log and tell
+    /// the owner.
     /// </summary>
     private void ReportUnloadedEngineHeader(TaskInventoryItem item, string named)
     {
@@ -280,9 +281,9 @@ public partial class Scene
             UnloadedEngineHeaderReports++;
         }
         m_log.LogWarning(
-            $"[SCENE]: The first line of script {item.Name} ({item.ItemID}) names the script engine {named}, which is not loaded in {RegionInfo.RegionName}; the script goes to the default engine {DefaultScriptEngine}");
+            $"[SCENE]: The first line of script {item.Name} ({item.ItemID}) names the script engine {named}, which is not loaded in {RegionInfo.RegionName}; the line does not choose the script's engine there");
         m_dialogModule?.SendAlertToUser(item.OwnerID,
-            $"The script {item.Name} asks for the script engine {named}, which this region does not run. It runs in {DefaultScriptEngine} instead.");
+            $"The script {item.Name} asks for the script engine {named}, which this region does not run. Its first line does not choose an engine here.");
     }
 
     private static bool HasHeaderAlias(IScriptEngineSelection engine, string named, bool ignoreCase = false)

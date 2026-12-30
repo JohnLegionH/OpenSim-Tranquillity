@@ -97,7 +97,7 @@ internal sealed class EngineRig : IDisposable
 
     private Vm MakeVm()
     {
-        var vm = new Vm(Watchdog.Default);
+        var vm = new Vm();
         AddTestFunctions(vm);
         return vm;
     }

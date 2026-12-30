@@ -20,8 +20,8 @@ public static class ScriptEngineHeader
 {
     private const char ByteOrderMark = '\uFEFF';
 
-    /// <summary>The names of the script engines this server ships. A first line that names one of them, and it is not loaded in the region, is a mistake worth telling the script's owner about; any other name is taken for a comment.</summary>
-    private static readonly string[] ShippedNames = { "YEngine", "XEngine", "InWorldz.Phlox", "Phlox", "SLua" };
+    /// <summary>Script engine names this server knows, whether or not this build includes the engine. A first line that names one of them, when the region has not loaded it, is worth telling the script's owner about; any other name is taken for a comment.</summary>
+    private static readonly string[] KnownNames = { "YEngine", "XEngine", "InWorldz.Phlox", "Phlox", "SLua" };
 
     /// <summary>The script's text from its "//": a leading byte order mark and spaces or tabs skipped. Empty when the text does not begin with "//".</summary>
     public static ReadOnlySpan<char> FromHeaderStart(string script, bool tolerant = true)
@@ -79,12 +79,12 @@ public static class ScriptEngineHeader
     /// <summary>Do two engine names read the same, without regard to case?</summary>
     public static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Is the name one of the engines this server ships (without regard to case)?</summary>
-    public static bool IsShippedEngineName(string name)
+    /// <summary>Is the name one of the script engines this server knows (without regard to case)?</summary>
+    public static bool IsKnownEngineName(string name)
     {
-        foreach (string shipped in ShippedNames)
+        foreach (string known in KnownNames)
         {
-            if (SameName(shipped, name))
+            if (SameName(known, name))
                 return true;
         }
         return false;

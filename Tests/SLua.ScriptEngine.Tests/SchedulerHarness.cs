@@ -76,7 +76,7 @@ internal sealed class SchedulerHarness : IDisposable
     private Vm MakeVm()
     {
         Interlocked.Increment(ref VmsMade);
-        var vm = new Vm(Watchdog.Default);
+        var vm = new Vm();
         foreach (string table in new[] { "ossl", "ll" })
         {
             // Counter: one tick per call, per script.

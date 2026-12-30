@@ -24,7 +24,6 @@ namespace SLua.ScriptEngine
         /// <summary>The ceiling for a script's memory limit, in KiB. A larger configured value is replaced by it.</summary>
         public const int MemoryLimitCeilingKiB = 128;
 
-        private static readonly string[] WatchdogModes = { "default", "resident", "threaded" };
         private static readonly string[] DeferralModes = { "auto", "always", "never" };
         private static readonly string[] NotecardPauses = { "sl", "halcyon" };
 
@@ -41,9 +40,6 @@ namespace SLua.ScriptEngine
 
         /// <summary>Run window per script step, in milliseconds.</summary>
         public double QuantaMs { get; private set; } = 2.0;
-
-        /// <summary>"default", "resident" or "threaded".</summary>
-        public string Watchdog { get; private set; } = "default";
 
         /// <summary>Per-script memory limit in KiB; never above <see cref="MemoryLimitCeilingKiB"/>.</summary>
         public int MemoryLimitKiB { get; private set; } = MemoryLimitCeilingKiB;
@@ -116,7 +112,7 @@ namespace SLua.ScriptEngine
         /// <summary>Own key, else [YEngine] AllowGodFunctions, else false.</summary>
         public bool AllowGodFunctions { get; private set; }
 
-        /// <summary>A folder holding the native library, or the library file itself. Null: use SLUA_SHIM_PATH, then the package's runtimes folder.</summary>
+        /// <summary>A folder holding the native library, or the library file itself. Null: use SLUA_SHIM_PATH, then the runtimes folder beside the binaries.</summary>
         public string NativeLibraryPath { get; private set; }
 
         /// <summary>The engine's own folder under <see cref="ScriptEnginesPath"/>: the compile cache and state database live here.</summary>
@@ -139,7 +135,6 @@ namespace SLua.ScriptEngine
             s.WorkerThreads = ReadInt(c, "WorkerThreads", s.WorkerThreads, 1, 64, log);
             s.SchedulerThreadPriority = ReadPriority(c, s.SchedulerThreadPriority, log);
             s.QuantaMs = ReadDouble(c, "QuantaMs", s.QuantaMs, 0.1, 1000.0, log);
-            s.Watchdog = ReadChoice(c, "Watchdog", s.Watchdog, WatchdogModes, log);
             s.MemoryLimitKiB = ReadMemoryLimit(c, log);
             s.MinTimerInterval = ReadDouble(c, "MinTimerInterval", s.MinTimerInterval, 0.0, 3600.0, log);
             s.MaxEventQueue = ReadInt(c, "MaxEventQueue", s.MaxEventQueue, 1, 100000, log);

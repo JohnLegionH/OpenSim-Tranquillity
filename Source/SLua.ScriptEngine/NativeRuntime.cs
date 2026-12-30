@@ -23,7 +23,7 @@ namespace SLua.ScriptEngine
         /// <summary>Reads an environment variable; the engine reads SLUA_SHIM_PATH through it.</summary>
         public Func<string, string> GetEnvironmentVariable { get; set; } = Environment.GetEnvironmentVariable;
 
-        /// <summary>The folder the standard package layout (runtimes/&lt;rid&gt;/native) is probed under.</summary>
+        /// <summary>The folder the standard layout (runtimes/&lt;rid&gt;/native) is probed under.</summary>
         public string BaseDirectory { get; set; } = AppContext.BaseDirectory;
 
         public Func<string, bool> FileExists { get; set; } = File.Exists;
@@ -66,7 +66,7 @@ namespace SLua.ScriptEngine
         private static IntPtr s_handle;
         private static bool s_resolverSet;
 
-        /// <summary>The runtime identifier of the folder under runtimes/ that a NuGet package puts native files in.</summary>
+        /// <summary>The runtime identifier naming the folder under runtimes/ that holds this platform's native files.</summary>
         internal static string Rid
         {
             get
@@ -87,7 +87,7 @@ namespace SLua.ScriptEngine
 
         /// <summary>
         /// The library files to try, in order: the configured path, the SLUA_SHIM_PATH environment variable, then the
-        /// standard package layout under the application folder (runtimes/&lt;rid&gt;/native, then the folder itself).
+        /// standard layout under the application folder (runtimes/&lt;rid&gt;/native, then the folder itself).
         /// A path that names the library file is used as it is; any other is taken as the folder holding it.
         /// </summary>
         internal static IReadOnlyList<string> Candidates(NativeRuntimeOptions options)

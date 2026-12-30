@@ -63,6 +63,9 @@ namespace SLua.ScriptEngine
     /// <summary>What the scheduler is built from. Defaults are the settings defaults.</summary>
     internal sealed class SchedulerOptions
     {
+        /// <summary>The hash of the constants compiled into scripts; a saved state made under another one is not restored.</summary>
+        public string ConstantsHash = OsBindings.ConstantsHash;
+
         /// <summary>Worker threads, each with its own VM, images and scripts.</summary>
         public int WorkerThreads { get; set; } = 1;
 

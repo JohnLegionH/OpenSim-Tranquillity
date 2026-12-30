@@ -15,7 +15,7 @@ using Xunit;
 namespace SLua.ScriptEngine.Tests;
 
 /// <summary>
-/// Finding the native library (a configured path or SLUA_SHIM_PATH first, then the package's runtimes folder)
+/// Finding the native library (a configured path or SLUA_SHIM_PATH first, then the runtimes folder)
 /// and checking that its API version is the one this engine is written for. These tests replace the file system,
 /// the loader and the version call, so they do not depend on a library being present.
 /// </summary>
@@ -39,7 +39,7 @@ public class NativeRuntimeTests
     }
 
     [Fact]
-    public void TheLibraryFileNameAndRuntimeIdentifierMatchThePackageLayout()
+    public void TheLibraryFileNameAndRuntimeIdentifierMatchTheRuntimesLayout()
     {
         if (OperatingSystem.IsWindows()) Assert.Equal("slua_shim.dll", NativeRuntime.LibraryFileName);
         else Assert.Equal("libslua_shim.so", NativeRuntime.LibraryFileName);
@@ -243,7 +243,7 @@ public class NativeRuntimeTests
 
         var log = new RecordingLog();
         Scene scene = RegionWithPhloxAndOurEngine(Options(), log, out _);
-        Assert.Equal(2, scene.RequestModuleInterfaces<IScriptModule>().Length);
+        Assert.Equal(new[] { "InWorldz.Phlox", "SLua" }, scene.RequestModuleInterfaces<IScriptModule>().Select(e => e.ScriptEngineName).ToArray());
         Assert.Empty(log.Errors);
     }
 

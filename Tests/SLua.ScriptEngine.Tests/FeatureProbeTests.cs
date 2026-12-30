@@ -5,6 +5,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+using OpenMetaverse;
 using Xunit;
 
 namespace SLua.ScriptEngine.Tests;
@@ -24,7 +25,13 @@ public class FeatureProbeTests
     /// <summary>Text spliced in front of every probe by the test that proves the check can fail; empty in a normal run.</summary>
     private static readonly string Prelude = Environment.GetEnvironmentVariable("SLUA_PROBE_PRELUDE") ?? "";
 
-    public static IEnumerable<object[]> Probes() => Read().Select(p => new object[] { p.Key });
+    /// <summary>
+    /// Probes of Luau's 64-bit integer type and its integer library, which Luau withdrew in release 747
+    /// (luau-lang/rfcs#269). A script using either is refused; see the test of that.
+    /// </summary>
+    private static readonly string[] Refused = { "49_integer_type", "75_integer_literal" };
+
+    public static IEnumerable<object[]> Probes() => Read().Keys.Where(k => !Refused.Contains(k)).Select(k => new object[] { k });
 
     private static Dictionary<string, string> Read()
     {
@@ -75,6 +82,30 @@ public class FeatureProbeTests
     [RequiresNativeTheory]
     [MemberData(nameof(Probes))]
     public void AProbeRunsToTheEndWithNoFaultAndNoError(string probe) => RunToTheEnd(probe, Read()[probe]);
+
+    [RequiresNativeTheory]
+    [InlineData("49_integer_type", "attempt to index nil with 'create'")]
+    [InlineData("75_integer_literal", "Malformed number")]
+    public void AScriptUsingTheWithdrawnIntegerTypeIsRefusedWithAClearErrorAndHarmsNothingElse(string probe, string error)
+    {
+        using var rig = new EngineRig();
+        UUID running = rig.Rez(EngineRig.Lsl(EngineRig.Probe));
+        rig.WaitScheduled(running);
+        rig.PostProbe(running, 1);
+        Assert.True(rig.Heard(running, 1), "the script rezzed first did not run");
+
+        rig.Rez(EngineRig.Slua(Read()[probe]));
+        string[] Told() => rig.Messages.Failures.SelectMany(f => f.Errors).Concat(rig.Messages.Shouts.Select(s => s.Text)).ToArray();
+        Assert.True(SchedulerHarness.WaitFor(() => Told().Any(t => t.Contains(error))),
+            "the owner was not told '" + error + "': " + string.Join(" / ", Told()));
+
+        rig.PostProbe(running, 2);
+        Assert.True(rig.Heard(running, 2), "the script that was running stopped answering");
+        UUID after = rig.Rez(EngineRig.Lsl(EngineRig.Probe));
+        rig.WaitScheduled(after);
+        rig.PostProbe(after, 3);
+        Assert.True(rig.Heard(after, 3), "a script rezzed afterwards did not run");
+    }
 
     /// <summary>
     /// What tostring prints for a number that is not exact. Linden Lab's runtime prints the shortest text that reads back as

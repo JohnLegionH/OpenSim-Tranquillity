@@ -49,7 +49,7 @@ public class StateSurvivalTests
                 o.StateSaveIntervalMs = 2500;
                 o.VmFactory = () =>
                 {
-                    var vm = new Vm(Watchdog.Default);
+                    var vm = new Vm();
                     if (functions.HasFlag(Functions.Mark))
                         vm.Register("ossl", "Mark", (tag, a) => { m_marks.Enqueue($"{tag}:{a[0].S}:{(a.Length > 1 ? Text(a[1]) : "")}"); return null; });
                     vm.Register("ossl", "Timer", (tag, a) => { SchedulerScript.Current.SetTimer(a[0].Type == Bindings.ValueType.Number ? a[0].N : a[0].I); return null; });

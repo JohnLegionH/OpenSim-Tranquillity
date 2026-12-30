@@ -41,12 +41,18 @@ namespace SLua.ScriptEngine
     internal sealed class ScriptStateRecord
     {
         /// <summary>The layout of <see cref="Encode"/>; a record of another layout is not read.</summary>
-        public const int FormatVersion = 2;
+        public const int FormatVersion = 3;
+
+        /// <summary>The layout before the constants' hash; it is still read, with no hash.</summary>
+        private const int LayoutWithoutConstants = 2;
 
         /// <summary>The engine that wrote the record and owns it.</summary>
         public string Engine = "";
 
         public ScriptLanguage Language;
+
+        /// <summary>The hash of the constants compiled into the script (layout 3); empty when the record does not say.</summary>
+        public string ConstantsHash = "";
 
         /// <summary>The Running flag at the time of the save.</summary>
         public bool Running = true;
@@ -149,6 +155,7 @@ namespace SLua.ScriptEngine
                 w.Write(Native?.Length ?? 0);
                 if (Native != null)
                     w.Write(Native);
+                w.Write(ConstantsHash ?? "");
                 w.Write(Encoding.ASCII.GetBytes(Trailer));
             }
             return stream.ToArray();
@@ -189,7 +196,7 @@ namespace SLua.ScriptEngine
                 return RecordReading.Unreadable;
             }
             int layout = BitConverter.ToInt32(data, Mark.Length);
-            if (layout != FormatVersion)
+            if (layout != FormatVersion && layout != LayoutWithoutConstants)
             {
                 problem = $"it has layout {layout}, this engine reads layout {FormatVersion}";
                 return RecordReading.Unreadable;
@@ -259,6 +266,8 @@ namespace SLua.ScriptEngine
                 record.Native = r.ReadBytes(native);
                 if (record.Native.Length != native)
                     throw new EndOfStreamException();
+                if (layout == FormatVersion)
+                    record.ConstantsHash = r.ReadString();
                 byte[] trailer = r.ReadBytes(Trailer.Length);
                 if (Encoding.ASCII.GetString(trailer) != Trailer)
                     throw new EndOfStreamException();

@@ -311,12 +311,12 @@ namespace SLua.ScriptEngine
         }
 
         /// <summary>
-        /// The stamp names the bound-function list and the functions that answer "not available"; it changes with them, which
+        /// The stamp names the bound-function list, the functions that answer "not available" and the constants; it changes with them, which
         /// makes the cache entries of an earlier list unused.
         /// </summary>
-        internal static readonly string BoundFunctionHash = ComputeBoundFunctionHash();
+        internal static readonly string BoundFunctionHash = ComputeBoundFunctionHash(OsBindings.HostConstantLines);
 
-        private static string ComputeBoundFunctionHash()
+        internal static string ComputeBoundFunctionHash(IEnumerable<string> constantLines)
         {
             var text = new System.Text.StringBuilder("ll1");
             foreach (BoundFunction f in LlBindings.All)
@@ -331,6 +331,7 @@ namespace SLua.ScriptEngine
             text.Append("|unavailable");
             foreach (string name in OsBindings.Unavailable)
                 text.Append('|').Append(name);
+            text.Append("|const1|").Append(OsBindings.HashConstants(constantLines)); // the values are compiled into the script
             byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
             return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
         }
@@ -411,11 +412,30 @@ namespace SLua.ScriptEngine
         /// <summary>Called when the database the engine made is about to be closed; a test looks at what the engine answers from then.</summary>
         internal Action OwnedStoreClosing;
 
+        /// <summary>The caches of this process, by folder, runtime stamp and bound.</summary>
+        private static readonly Dictionary<(string, string, long), CompileCache> s_caches = new Dictionary<(string, string, long), CompileCache>();
+
+        /// <summary>
+        /// The cache of the engine's folder. A cache counts the entries it wrote and those it found at its first write,
+        /// so the regions of one process share one: with one each, the folder could grow to the bound once per region.
+        /// </summary>
+        internal static CompileCache CacheFor(SLuaSettings settings, string stamp, IEngineLog log)
+        {
+            string directory = System.IO.Path.GetFullPath(CompileCache.DirectoryFor(settings));
+            long maxBytes = settings.CompileCacheMaxMegabytes * 1024L * 1024L;
+            lock (s_caches)
+            {
+                if (!s_caches.TryGetValue((directory, stamp, maxBytes), out CompileCache cache))
+                    s_caches[(directory, stamp, maxBytes)] = cache = new CompileCache(directory, stamp, log, maxBytes);
+                return cache;
+            }
+        }
+
         /// <summary>The loader the engine runs with: the compile cache in the engine's folder (unless switched off), the region's asset service for text, scripts held as compiled bytes.</summary>
         private static IScriptLoader DefaultLoader(SLuaSettings settings, IEngineLog log, Scene scene)
         {
             CompileCache cache = settings.CompileCache
-                ? new CompileCache(CompileCache.DirectoryFor(settings), CompileCache.MakeStamp(Host.Version(), BoundFunctionHash), log, settings.CompileCacheMaxMegabytes * 1024L * 1024L)
+                ? CacheFor(settings, CompileCache.MakeStamp(Host.Version(), BoundFunctionHash), log)
                 : null;
             var compiler = new ScriptCompiler(null, null, log, cache);
             return new ScriptLoader(compiler, new SceneTextSource(scene.AssetService), log, ownsCompiler: true);
@@ -424,12 +444,6 @@ namespace SLua.ScriptEngine
         /// <summary>The scheduler's options from the engine's settings, with the engine's own callbacks for faults, script errors and a worker that gave up.</summary>
         internal SchedulerOptions BuildSchedulerOptions()
         {
-            Bindings.Watchdog watchdog = m_settings.Watchdog switch
-            {
-                "resident" => Bindings.Watchdog.Resident,
-                "threaded" => Bindings.Watchdog.Threaded,
-                _ => Bindings.Watchdog.Default,
-            };
             return new SchedulerOptions
             {
                 WorkerThreads = m_settings.WorkerThreads,
@@ -443,7 +457,7 @@ namespace SLua.ScriptEngine
                 ErrorPauseSeconds = m_settings.ChatThrottle ? ErrorPauseSeconds : 0,
                 VmFactory = () =>
                 {
-                    var vm = new Vm(watchdog);
+                    var vm = new Vm();
                     LlBindings.Register(vm, ContextOf, serviceLane: true, unavailable: true);
                     OsBindings.Register(vm, ContextOf, serviceLane: true, unavailable: true);
                     return vm;
@@ -2171,9 +2185,10 @@ namespace SLua.ScriptEngine
         public ArrayList GetScriptErrors(UUID itemID)
         {
             var list = new ArrayList();
-            if (m_loader == null || !IsTracking(itemID))
+            IScriptLoader loader = m_loader; // RemoveRegion can set it to null on another thread
+            if (loader == null || !IsTracking(itemID))
                 return list;
-            List<string> errors = m_loader.WaitForCompileErrors(itemID, ErrorWaitTimeout);
+            List<string> errors = loader.WaitForCompileErrors(itemID, ErrorWaitTimeout);
             if (errors != null)
                 list.AddRange(errors);
             return list;
@@ -2192,7 +2207,8 @@ namespace SLua.ScriptEngine
                 return true;
             }
             running = false;
-            return m_loader != null && IsTracking(itemID) && m_loader.IsReady(itemID);
+            IScriptLoader loader = m_loader;
+            return loader != null && IsTracking(itemID) && loader.IsReady(itemID);
         }
 
         /// <summary>True when the script is running: its Running flag is on, it is not suspended and no fault has stopped it.</summary>

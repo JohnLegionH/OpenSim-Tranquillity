@@ -24,8 +24,8 @@ public sealed class SortTimingFactAttribute : FactAttribute
 /// <summary>
 /// A measurement, not a check: how long table.sort takes to sort 100,000 numbers (25 arrays of 4,000) with a comparator function, in a script run by
 /// the engine's scheduler. The comparator is called from the sort through the runtime's yieldable-call path, which is the path the
-/// runtime's yield-state change touches, so the figure is compared between two runtime library builds (pointed to with
-/// SLUA_SHIM_PATH). It runs only when SLUA_SORT_TIMING is set to a file name, and appends one line per run to that file.
+/// runtime's yield-state change touches, so the figure is compared between two runtime library builds (the second pointed to
+/// with SLUA_SHIM_PATH). It runs only when SLUA_SORT_TIMING is set to a file name, and appends one line per run to that file.
 /// </summary>
 [Collection("native-library")]
 public class SortTimingTests
@@ -60,7 +60,7 @@ public class SortTimingTests
             watch.Stop();
             Assert.True(h.FaultedScripts.IsEmpty, "faulted: " + string.Join(" / ", h.FaultedScripts.Select(f => f.FaultMessage)));
             Assert.Single(h.Marks);
-            lines.Add(Environment.GetEnvironmentVariable("SLUA_SHIM_PATH") + "\trun " + (run + 1) + "\tsort s=" + h.Marks[0] + "\twall s=" + watch.Elapsed.TotalSeconds.ToString("F3"));
+            lines.Add((Environment.GetEnvironmentVariable("SLUA_SHIM_PATH") ?? "source tree") + "\trun " + (run + 1) + "\tsort s=" + h.Marks[0] + "\twall s=" + watch.Elapsed.TotalSeconds.ToString("F3"));
         }
         File.AppendAllLines(OutFile, lines);
     }

@@ -149,9 +149,11 @@ public class LinkMessageAndQueueTests
     public void TheQueueFigureFallsAsEventsWaitAndIsZeroWhenTheQueueOfSixtyFourIsFull()
     {
         using var rig = new EngineRig(productionFunctions: true);
-        UUID busy = rig.Rez(Slua("LLEvents:on('changed', function(c) ossl.Mark('in') ll.Sleep(30) end)\nossl.Mark('ready')\n"));
+        // Only the test's own event holds the script: the changed event that adding the script to the object can raise returns at
+        // once, so once 'in' is marked every event posted before the holding one has been taken from the queue.
+        UUID busy = rig.Rez(Slua("LLEvents:on('changed', function(c) if c == 1000000 then ossl.Mark('in') ll.Sleep(30) end end)\nossl.Mark('ready')\n"));
         Heard(rig, busy, "ready");
-        Assert.True(rig.Engine.PostScriptEvent(busy, "changed", new object[] { 1 }));
+        Assert.True(rig.Engine.PostScriptEvent(busy, "changed", new object[] { 1000000 }));
         Heard(rig, busy, "in");   // an event is being handled; it holds the script for 30 seconds
         Assert.True(SchedulerHarness.WaitFor(() => rig.Engine.HostServices.GetEventQueueFreeSpacePercentage(busy) > 0.9f), "never settled");
         float before = rig.Engine.HostServices.GetEventQueueFreeSpacePercentage(busy);

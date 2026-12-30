@@ -33,8 +33,8 @@ public class SchedulerMeasurementTests
         {
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SCHEDULER_MEASURE_OUT")))
                 Skip = "SCHEDULER_MEASURE_OUT is not set; the measurement runs only on request";
-            else if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SLUA_SHIM_PATH")))
-                Skip = "SLUA_SHIM_PATH is not set";
+            else
+                Skip = new RequiresNativeFactAttribute().Skip;
         }
     }
 
@@ -55,7 +55,7 @@ public class SchedulerMeasurementTests
         var ticks = new ConcurrentDictionary<long, List<long>>();
         Vm Make()
         {
-            var vm = new Vm(Watchdog.Default);
+            var vm = new Vm();
             vm.Register("ossl", "Count", (tag, _) => { counts.AddOrUpdate(tag, 1, (_, n) => n + 1); return null; });
             vm.Register("ossl", "Recv", (tag, a) =>
             {

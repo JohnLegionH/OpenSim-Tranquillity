@@ -13,6 +13,14 @@
     <GenerateDependencyFile>false</GenerateDependencyFile>
   </PropertyGroup>
 
+  <!-- The native SLua runtime (slua_shim) for win-x64 and linux-x64, under runtimes/<rid>/native.
+       The libraries are in the source tree (see runtimes/SLuaVersionInfo); the engine loads them itself (NativeRuntime). -->
+  <ItemGroup>
+    <Content Include="runtimes\**\*.*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\OpenSim.Framework\OpenSim.Framework.csproj" />
     <ProjectReference Include="..\OpenSim.Region.Framework\OpenSim.Region.Framework.csproj" />
