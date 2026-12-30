@@ -311,12 +311,12 @@ namespace SLua.ScriptEngine
         }
 
         /// <summary>
-        /// The stamp names the bound-function list and the functions that answer "not available"; it changes with them, which
+        /// The stamp names the bound-function list, the functions that answer "not available" and the constants; it changes with them, which
         /// makes the cache entries of an earlier list unused.
         /// </summary>
-        internal static readonly string BoundFunctionHash = ComputeBoundFunctionHash();
+        internal static readonly string BoundFunctionHash = ComputeBoundFunctionHash(OsBindings.HostConstantLines);
 
-        private static string ComputeBoundFunctionHash()
+        internal static string ComputeBoundFunctionHash(IEnumerable<string> constantLines)
         {
             var text = new System.Text.StringBuilder("ll1");
             foreach (BoundFunction f in LlBindings.All)
@@ -331,6 +331,7 @@ namespace SLua.ScriptEngine
             text.Append("|unavailable");
             foreach (string name in OsBindings.Unavailable)
                 text.Append('|').Append(name);
+            text.Append("|const1|").Append(OsBindings.HashConstants(constantLines)); // the values are compiled into the script
             byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
             return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
         }
@@ -443,12 +444,6 @@ namespace SLua.ScriptEngine
         /// <summary>The scheduler's options from the engine's settings, with the engine's own callbacks for faults, script errors and a worker that gave up.</summary>
         internal SchedulerOptions BuildSchedulerOptions()
         {
-            Bindings.Watchdog watchdog = m_settings.Watchdog switch
-            {
-                "resident" => Bindings.Watchdog.Resident,
-                "threaded" => Bindings.Watchdog.Threaded,
-                _ => Bindings.Watchdog.Default,
-            };
             return new SchedulerOptions
             {
                 WorkerThreads = m_settings.WorkerThreads,
@@ -462,7 +457,7 @@ namespace SLua.ScriptEngine
                 ErrorPauseSeconds = m_settings.ChatThrottle ? ErrorPauseSeconds : 0,
                 VmFactory = () =>
                 {
-                    var vm = new Vm(watchdog);
+                    var vm = new Vm();
                     LlBindings.Register(vm, ContextOf, serviceLane: true, unavailable: true);
                     OsBindings.Register(vm, ContextOf, serviceLane: true, unavailable: true);
                     return vm;

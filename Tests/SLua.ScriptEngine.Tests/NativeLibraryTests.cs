@@ -81,7 +81,7 @@ public class NativeLibraryTests
         AllocStats before = Host.GetAllocStats();
 
         var reported = new List<Value>();
-        using (var vm = new Vm(Watchdog.Resident))
+        using (var vm = new Vm())
         {
             vm.Register("ossl", "Report", (tag, args) => { reported.AddRange(args.ToArray()); return null; });
             byte[] asset = Host.Compile("ossl.Report(6 * 7)", lsl: false);

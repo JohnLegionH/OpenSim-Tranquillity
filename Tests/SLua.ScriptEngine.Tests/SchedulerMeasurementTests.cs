@@ -55,7 +55,7 @@ public class SchedulerMeasurementTests
         var ticks = new ConcurrentDictionary<long, List<long>>();
         Vm Make()
         {
-            var vm = new Vm(Watchdog.Default);
+            var vm = new Vm();
             vm.Register("ossl", "Count", (tag, _) => { counts.AddOrUpdate(tag, 1, (_, n) => n + 1); return null; });
             vm.Register("ossl", "Recv", (tag, a) =>
             {

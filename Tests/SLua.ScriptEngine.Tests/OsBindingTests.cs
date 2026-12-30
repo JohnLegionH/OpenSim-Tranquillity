@@ -95,7 +95,8 @@ public class OsBindingTests
     [Fact]
     public void TheHostListHasOneLinePerSignatureInTheScriptsTypesWithTheParameterNames()
     {
-        string[] lines = OsBindings.HostList.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string[] all = OsBindings.HostList.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string[] lines = all.Where(l => !l.StartsWith("const ", StringComparison.Ordinal)).ToArray(); // the constants follow the functions
         Assert.Equal(BoundSignatures().Length, lines.Length);
         Assert.Contains("string osSHA256( string input )", lines);
         Assert.Contains("string osGetGridName()", lines);
@@ -302,6 +303,25 @@ public class OsCallTests
         rig.Fake.Returns("iwSetWeather", 1);
         Same(new[] { "iwSetWeather(rain|0.5|2)", "llOwnerSay(1)" },
             Run(rig, "ll.OwnerSay(tostring(iw.SetWeather('rain', 0.5, 2)))", lsl: false));
+    }
+
+    [RequiresNativeFact]
+    public void AnSLuaScriptUsesAWeatherABotAndAnIwConstantByName()
+    {
+        using var rig = new BindingRig();
+        OsBindings.ApplyHostList();
+        rig.Fake.Returns("iwSetWeather", 1);
+        Same(new[] { "iwSetWeather(rain|0.5|1)", "llOwnerSay(true -3 11001)" },
+            Run(rig, "local r = iw.SetWeather('rain', 0.5, WEATHER_SET)\nll.OwnerSay(tostring(r == WEATHER_SET) .. ' ' .. BOT_ERROR .. ' ' .. IW_PRIM_ALPHA)", lsl: false));
+    }
+
+    [RequiresNativeFact]
+    public void AnLslScriptUsesAWeatherABotAndAnIwConstantByName()
+    {
+        using var rig = new BindingRig();
+        rig.Fake.Returns("iwSetWeather", 1);
+        Same(new[] { "iwSetWeather(rain|0.5|1)", "llOwnerSay(1 -3 11001)" },
+            Lsl(rig, "integer r = iwSetWeather(\"rain\", 0.5, WEATHER_SET); llOwnerSay((string)(r == WEATHER_SET) + \" \" + (string)BOT_ERROR + \" \" + (string)IW_PRIM_ALPHA);"));
     }
 
     [RequiresNativeFact]

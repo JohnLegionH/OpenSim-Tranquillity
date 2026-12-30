@@ -25,7 +25,7 @@ public class SharedImageTests
     private static Vm NewVm()
     {
         RealLibrary.Load();
-        return new Vm(Watchdog.Resident);
+        return new Vm();
     }
 
     private static byte[] Asset(string slua)

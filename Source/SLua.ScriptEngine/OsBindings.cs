@@ -8,6 +8,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using SLua.ScriptEngine.Bindings;
 
 namespace SLua.ScriptEngine
@@ -22,14 +24,24 @@ namespace SLua.ScriptEngine
     /// </summary>
     internal static partial class OsBindings
     {
-        /// <summary>The functions' signatures as the library's LSL compiler is told them, one line per signature.</summary>
-        internal static string HostList => string.Join("\n", HostLines);
+        /// <summary>
+        /// The list the library is given: the functions' signatures as its LSL compiler is told them, one line per signature,
+        /// then the constants of Phlox's compiler that the runtime does not have (<c>HostConstantLines</c>), which LSL and SLua
+        /// scripts then have by name.
+        /// </summary>
+        internal static string HostList => string.Join("\n", HostLines.Concat(HostConstantLines));
 
         /// <summary>
         /// Gives the library the host list, before the first compile. The list is process-wide in the library and replaces any
         /// earlier one, so calling this again is harmless. Throws <see cref="SluaException"/> when the library refuses it.
         /// </summary>
         internal static void ApplyHostList() => Host.SetHostFunctions(HostList);
+
+        /// <summary>The hash of the constants the library is told, part of every compile cache stamp and saved state.</summary>
+        internal static readonly string ConstantsHash = HashConstants(HostConstantLines);
+
+        internal static string HashConstants(IEnumerable<string> lines) =>
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", lines)))).Substring(0, 16).ToLowerInvariant();
 
         // ---- the choice among the signatures of one name ----
 

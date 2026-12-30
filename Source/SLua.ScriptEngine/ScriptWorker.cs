@@ -646,6 +646,8 @@ namespace SLua.ScriptEngine
                 return new RetryOutcome(false, "the set-aside state holds no runtime state to put back");
             if (s.Waiting || s.Dispatching)
                 return new RetryOutcome(false, "the script is in the middle of a call; try again");
+            if (MadeUnderOtherConstants(record))
+                return new RetryOutcome(false, OtherConstants);
 
             Bindings.Script spare = s.Lease.NewScript(m_options.MemoryLimitBytes, s.Id);
             bool taken;
@@ -1235,6 +1237,7 @@ namespace SLua.ScriptEngine
             {
                 Engine = m_options.EngineName,
                 Language = s.Language,
+                ConstantsHash = m_options.ConstantsHash,
                 Running = s.Running,
                 Faulted = s.Killed,
                 FaultKind = (int)s.Fault,
@@ -1292,6 +1295,13 @@ namespace SLua.ScriptEngine
                 s.CurrentState = record.LslState;
                 Fault(s, (FaultKind)record.FaultKind, record.FaultMessage, report: false);
                 return true;
+            }
+
+            if (MadeUnderOtherConstants(record))
+            {
+                s.NativeRestored = false;
+                RejectState(s, OtherConstants + " and the script starts fresh");
+                return false;
             }
 
             bool restored;
@@ -1361,6 +1371,12 @@ namespace SLua.ScriptEngine
             Reschedule(s);
             return true;
         }
+
+        private const string OtherConstants = "the saved state was made under other values of the host's constants";
+
+        /// <summary>The values are compiled into a script, so a state made under other ones does not fit the script compiled now. A record that does not say is left to the runtime.</summary>
+        private bool MadeUnderOtherConstants(ScriptStateRecord record) =>
+            record.ConstantsHash.Length > 0 && record.ConstantsHash != m_options.ConstantsHash;
 
         private void RejectState(SchedulerScript s, string reason)
         {

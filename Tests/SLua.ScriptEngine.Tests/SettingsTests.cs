@@ -34,7 +34,6 @@ public class SettingsTests
         Assert.Equal(1, s.WorkerThreads);
         Assert.Equal(ThreadPriority.Lowest, s.SchedulerThreadPriority);
         Assert.Equal(2.0, s.QuantaMs);
-        Assert.Equal("default", s.Watchdog);
         Assert.Equal(128, s.MemoryLimitKiB);
         Assert.Equal(0.1, s.MinTimerInterval, 6);
         Assert.Equal(64, s.MaxEventQueue);
@@ -61,7 +60,6 @@ public class SettingsTests
             c.Set("WorkerThreads", "3");
             c.Set("SchedulerThreadPriority", "Normal");
             c.Set("QuantaMs", "4");
-            c.Set("Watchdog", "threaded");
             c.Set("MemoryLimitKiB", "64");
             c.Set("NativeLibraryPath", "/opt/slua");
             c.Set("ChatThrottle", "false");
@@ -71,7 +69,6 @@ public class SettingsTests
         Assert.Equal(3, s.WorkerThreads);
         Assert.Equal(ThreadPriority.Normal, s.SchedulerThreadPriority);
         Assert.Equal(4.0, s.QuantaMs);
-        Assert.Equal("threaded", s.Watchdog);
         Assert.Equal(64, s.MemoryLimitKiB);
         Assert.Equal("/opt/slua", s.NativeLibraryPath);
         Assert.False(s.ChatThrottle);
@@ -83,14 +80,6 @@ public class SettingsTests
     {
         SLuaSettings s = Read(c => c.Set("MemoryLimitKiB", "512"), out RecordingLog log);
         Assert.Equal(128, s.MemoryLimitKiB);
-        Assert.Single(log.Warnings);
-    }
-
-    [Fact]
-    public void ANameThatIsNotAWatchdogModeIsLoggedAndTheDefaultUsed()
-    {
-        SLuaSettings s = Read(c => c.Set("Watchdog", "signal"), out RecordingLog log);
-        Assert.Equal("default", s.Watchdog);
         Assert.Single(log.Warnings);
     }
 
