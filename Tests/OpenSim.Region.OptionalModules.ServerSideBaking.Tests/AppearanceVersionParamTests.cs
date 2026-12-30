@@ -195,8 +195,8 @@ public class AppearanceVersionParamTests
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var src = File.ReadAllText(Path.Combine(root, "Source", "OpenSim.Region.Framework", "Scenes", "ScenePresence.cs")).Replace("\r\n", "\n");
 
-        Assert.Contains("byte[] visualParams;\n        if (cofVersion >= 0)\n            visualParams = Avatarappearance.WithAppearanceVersion(appearance.VisualParams, 1);\n        else if ((IsNPC && ssb is not { ServerSideBakingEnabled: true }) || (ssb is { ServerSideBakingEnabled: true } && !ssb.BakesFor(UUID)))", src);
-        Assert.Contains("            visualParams = Avatarappearance.WithAppearanceVersion(appearance.VisualParams, 0);\n        else\n            visualParams = appearance.VisualParams;", src);
+        Assert.Contains("byte[] visualParams;\n        if (cofVersion >= 0)\n            visualParams = AvatarAppearance.WithAppearanceVersion(appearance.VisualParams, 1);\n        else if ((IsNPC && ssb is not { ServerSideBakingEnabled: true }) || (ssb is { ServerSideBakingEnabled: true } && !ssb.BakesFor(UUID)))", src);
+        Assert.Contains("            visualParams = AvatarAppearance.WithAppearanceVersion(appearance.VisualParams, 0);\n        else\n            visualParams = appearance.VisualParams;", src);
         Assert.Contains("recipient.SendAppearance(UUID, visualParams, appearance.Texture.GetBakesBytes(), appearance.AvatarPreferencesHoverZ, cofVersion);", src);
         // the stored array must never be written through
         Assert.DoesNotContain("Appearance.VisualParams[", src);

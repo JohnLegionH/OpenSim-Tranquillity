@@ -210,9 +210,9 @@ public class RebakeVisualParamsTests
         Assert.Equal(afterSame + 1, afterChange);
     }
 
-    /// <summary>A viewer keeps whatever the region last stored for a type it does not wear; so does the recompute.</summary>
+    /// <summary>A viewer resets the parameters of a type it does not wear to their defaults; so does the recompute.</summary>
     [Fact]
-    public async Task AParameterOfATypeThatIsNotWornKeepsTheStoredValue()
+    public async Task AParameterOfATypeThatIsNotWornTakesItsDefault()
     {
         var rig = Setup();
         var shape = ParamOf(rig.Lad, "shape");
@@ -225,7 +225,7 @@ public class RebakeVisualParamsTests
         await rig.Module.BakeAsync(rig.Presence, BakeReason.CofChanged, CancellationToken.None);
 
         Assert.Equal(ByteOf(shape, At(shape, 0.4f)), rig.Presence.Appearance.VisualParams[IndexOf(rig.Lad, shape)]);
-        Assert.Equal(77, rig.Presence.Appearance.VisualParams[IndexOf(rig.Lad, shirt)]);
+        Assert.Equal(ByteOf(shirt, shirt.Default), rig.Presence.Appearance.VisualParams[IndexOf(rig.Lad, shirt)]);
     }
 
     /// <summary>
